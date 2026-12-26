@@ -1,27 +1,8 @@
 import { parseHTML } from 'linkedom';
+import { canonicalUrl, isDoiField, normalizeDoi } from '../src/utils/paper-identity.mjs';
+export { canonicalUrl, normalizeDoi };
 
 const clean = value => String(value ?? '').replace(/\s+/g, ' ').trim();
-
-export function normalizeDoi(value) {
-	if (!value) return null;
-	let doi = clean(value).replace(/^doi:\s*/i, '');
-	if (/^https?:\/\//i.test(doi)) {
-		const url = new URL(doi);
-		if (!/^(?:dx\.)?doi\.org$/i.test(url.hostname)) throw new Error('DOI URL must use doi.org.');
-		doi = decodeURIComponent(url.pathname.slice(1));
-	}
-	if (!/^10\.\d{4,9}\/[^\s<>"#?]+$/i.test(doi)) throw new Error(`Invalid DOI: ${value}`);
-	return doi.toLowerCase();
-}
-
-export function canonicalUrl(value) {
-	const url = new URL(value);
-	if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Source must be HTTP(S) without credentials.');
-	url.hash = '';
-	for (const key of [...url.searchParams.keys()]) if (/^utm_|^(?:fbclid|gclid)$/i.test(key)) url.searchParams.delete(key);
-	url.searchParams.sort();
-	return url.href;
-}
 
 export function assessPaperIdentity(html, expectedDoi) {
 	const expected = normalizeDoi(expectedDoi);
@@ -29,7 +10,7 @@ export function assessPaperIdentity(html, expectedDoi) {
 	const document = parseHTML(html).document;
 	const values = [...document.querySelectorAll('meta[content]')].filter(meta => {
 		const name = (meta.getAttribute('name') || meta.getAttribute('property') || '').toLowerCase();
-		return ['citation_doi', 'prism.doi'].includes(name) || name === 'dc.identifier' && /^(?:doi:|10\.|https?:\/\/(?:dx\.)?doi\.org\/)/i.test(meta.getAttribute('content').trim());
+		return isDoiField(name, meta.getAttribute('content'));
 	}).map(meta => meta.getAttribute('content'));
 	try {
 		const actual = [...new Set(values.map(normalizeDoi).filter(Boolean))];
@@ -52,7 +33,7 @@ export function paperMetadata(html, { url, capturedAt = null, convertedAt = null
 	if (titles.length > 1) throw new Error('Conflicting citation titles in captured HTML.');
 	const title = titles[0] || get('dc.title')[0] || clean(document.querySelector('h1')?.textContent);
 	if (!title) throw new Error('No article title found in captured HTML.');
-	const doiValues = [...get('citation_doi'), ...get('prism.doi'), ...get('dc.identifier').filter(value => /^(?:doi:|10\.|https?:\/\/(?:dx\.)?doi\.org\/)/i.test(value))];
+	const doiValues = [...fields].flatMap(([name, values]) => values.filter(value => isDoiField(name, value)));
 	const dois = unique(doiValues.map(normalizeDoi));
 	if (dois.length > 1) throw new Error('Conflicting article DOI metadata in captured HTML.');
 	const source = canonicalUrl(url);

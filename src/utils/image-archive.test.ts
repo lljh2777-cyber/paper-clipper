@@ -111,8 +111,8 @@ describe('manual image ZIP', () => {
 		const markdown = `![Figure 1](${small})\n\nOriginal caption.`;
 		const prepared = await prepareImageFiles(markdown, 'https://www.nature.com/articles/test');
 		expect(fetcher.mock.calls[0][0]).toBe(small.replace('/lw685/', '/full/'));
-		expect(strFromU8(prepared.files['paper.md'])).toBe('![Figure 1](<images/image-1.png>)\n\nOriginal caption.');
-		expect(JSON.parse(strFromU8(prepared.files['image-report.json'])).items).toEqual([{ file: 'images/image-1.png', selection: 'preferred' }]);
+		expect(strFromU8(prepared.files['paper.md'])).toBe('![Figure 1](<images/Fig-1.png>)\n\nOriginal caption.');
+		expect(JSON.parse(strFromU8(prepared.files['image-report.json'])).items).toEqual([{ file: 'images/Fig-1.png', selection: 'preferred' }]);
 	});
 	it.each(['denied', 'invalid-image', 'oversize'])('falls back once and records %s high-resolution failures', async failure => {
 		const fetcher = mockFetch();
@@ -252,8 +252,8 @@ describe('manual image ZIP', () => {
 		const files = unzipSync(result.bytes);
 		const folder = result.fileName.slice(0, -4);
 		expect(files[`${folder}/images/image-1.gif`]).toEqual(gif);
-		expect(files[`${folder}/images/image-2.gif`]).toEqual(gif);
-		expect(strFromU8(files[`${folder}/paper.md`])).toBe('![Formula](<images/image-1.gif>)\n\n![Extended Data Fig. 2](<images/image-2.gif>)');
+		expect(files[`${folder}/images/Extended-Fig-2.gif`]).toEqual(gif);
+		expect(strFromU8(files[`${folder}/paper.md`])).toBe('![Formula](<images/image-1.gif>)\n\n![Extended Data Fig. 2](<images/Extended-Fig-2.gif>)');
 		expect(result.checks.images?.originalFallbacks).toBe(1);
 	});
 	it('does not retry 403/404 or validation failures before falling back', async () => {

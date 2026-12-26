@@ -1,5 +1,14 @@
 # Manual Markdown And Image ZIP
 
+Open **Check before saving** in the popup for a preview against the captured
+page. After saving, open the paper in the library and expand **Integrity check**
+to validate current local image files. The directory scan reads metadata only.
+Expanding a single check reads its Markdown, reports and listed images locally.
+**Restore missing images** asks for write access to that paper and downloads
+only eligible missing files. An existing file with different contents is
+reported and preserved. Extract a ZIP first and select its parent directory
+in the library. See [verification and recovery](paper-assets.md#verify-an-archive-or-restore-missing-images).
+
 To save the same local images directly into a translation-ready directory,
 configure [Default Paper Directory](default-paper-directory.md). The ZIP uses the same destination switch as the unpacked folder.
 
@@ -53,18 +62,35 @@ and Vault checks. Single-file Markdown downloads retain image links.
 
 ## Image resolution
 
-Local image downloads now prefer the verified `/full/` variant of Nature's
-Springer Nature CDN thumbnails. For Cell, the exporter uses the current page's
-explicit `data-viewer-src` large-image address, including its actual asset ID;
-it does not guess an ID or filename. Both ZIP and default-directory saves use
-the same selection rules. Other publishers keep their existing image addresses.
+Choose **Images** in the footer before saving. **Standard** keeps the image
+embedded in the note, **HD** prefers a larger copy and **HD + originals**
+(default) also requests matching TIFFs. The extension remembers the choice for
+directory and ZIP saves. Markdown with remote links, clipboard copies and
+explicitly selected supplementary files are independent of this preference.
 
-When a preferred source fails, is not a supported image, or exceeds the byte
-limit, the downloader tries the original address once. If that also fails, the
-existing failure behavior applies. Where an upgrade was attempted, the bundle
-includes `image-report.json` beside `paper.md`: each image records `preferred`,
-`original-fallback`, or `original`. This records source selection, not a universal
-pixel-size or visual-quality guarantee. No image resampling or AI upscaling occurs.
+ZIP and directory saves use the same selection rules. For PLOS figures in HD modes, the
+extension checks the article DOI, figure ID and publisher links before each
+download. Markdown displays the large PNG when available. If unavailable, the
+extension tries the linked medium preview, then the inline image. Equations
+and figures removed from the editor do not trigger additional downloads.
+
+The clipper keeps the body figure and its legend, omits matching carousel
+duplicates and download controls, and links the figure number to its DOI.
+It still reads download URLs from the source page. In **HD + originals** the available TIFF
+is saved beside the PNG as `images/Fig-1.tif` and `images/Fig-1.png`.
+The editor can retain a custom link or a caption. Repeated references to the
+same image share one pair. Other numbered figures and tables follow the
+[shared file naming rules](paper-assets.md#output-and-preservation).
+When an original cannot be saved, the display image stays usable
+and the save page shows a warning. `checks.json` records the separate original
+counts in `images.originals`. `image-report.json` records the selected display
+size, PNG dimensions when available, the TIFF file or its failure reason.
+
+The [publisher rules](paper-assets.md#image-quality) also cover Nature, Springer,
+Frontiers, ScienceDirect, Science, Wiley, PMC, Cell and supported preprints.
+The report records
+`preferred`, `medium-fallback`, `original-fallback` or `original` for display
+images. No image resampling or AI upscaling occurs.
 Signed URLs are kept intact; unfamiliar Nature query parameters are not rewritten.
 No cookies or browser permissions are added. Existing paper/translation folders
 are not upgraded in place; reload the extension and re-export into a new folder.
@@ -149,8 +175,8 @@ clarity assessment. No retry button is offered after confirmed completion. Close
 the page after review; the terminal warning remains in the editor's last result
 for this browser session. Ordinary success still closes silently. Unknown
 publishers are not rejected or interrupted solely for missing coverage.
-Existing formula-extraction and image-download failure gates are unchanged;
-image failure still prevents publishing a ZIP or creating a paper directory.
+Failure to download a required display image prevents publishing a ZIP or
+creating a paper directory. Unavailable companion TIFFs produce a warning.
 Single-file Markdown downloads omit this report.
 
 Synthetic tests cover missing captions, reference text/links/counts, formulas and
@@ -170,9 +196,9 @@ See [MathJax capture and formula preservation](mathjax-preservation.md) for lazy
 formulas, rich captions and numbered-equation handling.
 
 - PNG, JPEG, GIF, WebP and AVIF with matching response type and file signature.
-- Maximum 200 distinct images, 20 MiB per response, 100 MiB saved image data,
-  5 MiB Markdown characters, and 15 seconds per candidate request (at most two
-  candidates per image).
+- Maximum 200 image files, 20 MiB per response, 100 MiB saved image data
+  including original TIFFs, 5 MiB Markdown characters, and 30 seconds per
+  request attempt. Display images have priority within the shared limits.
 - HTTP(S) public hostname URLs only. No embedded URL credentials, literal IP
   addresses, local hostnames, data/blob/file URLs, SVG, HTML media or Obsidian
   wiki embeds. Such media produces an explicit error instead of a partial ZIP.
@@ -182,7 +208,7 @@ formulas, rich captions and numbered-equation handling.
   image requests reject redirects. Authentication-dependent, expired or blocked image
   requests may fail even when the webpage can display the image. Browser
   network protections apply; this route does not perform Core's DNS pinning.
-- Any detected image failure aborts the ZIP. The editor and existing Vault
+- A missing required display image aborts the ZIP. The editor and existing Vault
   remain unchanged; the error does not print signed URLs or credentials.
 - No private publisher captures are included in tests. Synthetic Chromium
   coverage does not establish compatibility with every publisher or browser.

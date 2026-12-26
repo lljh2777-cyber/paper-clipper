@@ -1,5 +1,9 @@
 # Default Paper Directory
 
+PLOS papers use the largest declared PNG for reading and save the publisher's
+TIFF original beside it when available. Both directory and ZIP saves follow
+the same [resolution and fallback rules](manual-image-archive.md#image-resolution).
+
 Optional [supplementary file selection](paper-attachments.md) adds checked files
 to `supplements/` using the same rules as ZIP. Existing archives and translations
 remain protected; attachment failure prevents creating a new output directory.

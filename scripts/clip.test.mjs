@@ -68,6 +68,17 @@ async function exportPair(input, name = 'paper.html', html = fullHtml) {
 	return file;
 }
 
+test('image quality follows both routes and never opts local exports into networking implicitly', () => {
+	for (const input of ['https://example.com/paper', 'paper.html']) {
+		for (const value of ['standard', 'hd', 'hd-original']) {
+			assert.equal(parseOptions([input, '--download-assets', '--image-quality', value]).config.imageQuality, value);
+		}
+		assert.equal(parseOptions([input, '--download-assets']).config.imageQuality, 'hd-original');
+		assert.throws(() => parseOptions([input, '--image-quality', 'hd']), /download-assets/);
+		assert.throws(() => parseOptions([input, '--download-assets', '--image-quality', 'bad']), /image-quality/);
+	}
+});
+
 test('auto-detects URLs and local paths while forwarding shared and browser options', () => {
 	const url = parseOptions(['https://example.com/paper', '--fetch', 'browser', '--profile', 'my profile',
 		'--headed', '--wait-for', 'article', '--timeout', '9000', '--settle', '100',

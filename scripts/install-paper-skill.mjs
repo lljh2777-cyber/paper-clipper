@@ -56,7 +56,9 @@ async function bytes(file) {
 
 export async function installSkill(options) {
 	const entryPoint = path.join(repositoryRoot, 'scripts/save-paper.mjs');
-	for (const file of [entryPoint, path.join(repositoryRoot, 'dist/cli.cjs')]) {
+	for (const file of [entryPoint, path.join(repositoryRoot, 'scripts/check-paper.mjs'), path.join(repositoryRoot, 'src/utils/paper-integrity.mjs'),
+		path.join(repositoryRoot, 'dist/cli.cjs'), path.join(repositoryRoot, 'scripts/in-app-browser.mjs'),
+		path.join(repositoryRoot, 'scripts/in-app-paper.json'), path.join(repositoryRoot, 'docs/in-app-browser.md')]) {
 		const entry = await info(file);
 		if (!entry?.isFile() || entry.isSymbolicLink()) throw new Error(`Missing regular runtime file: ${file}. Build the converter with npm run build:cli.`);
 	}

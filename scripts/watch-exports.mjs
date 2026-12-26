@@ -20,6 +20,7 @@ Existing pairs in this explicitly selected inbox are included. No recursion.
       --vault <dir>         Optional explicit Vault; existing notes never change
       --papers-dir <path>   Relative paper folder within the Vault
       --download-assets    Opt into image requests without browser credentials
+      --image-quality <mode>  standard, hd, or hd-original (default) with --download-assets
       --min-words <n>       Existing body threshold (default: 1000)
       --require-section <h> Required nonempty section, repeatable
       --timeout <ms>        Existing conversion timeout (default: 60000)
@@ -61,6 +62,7 @@ export function parseOptions(args) {
 		'output-dir': { type: 'string', short: 'o' }, template: { type: 'string', short: 't' },
 		vault: { type: 'string' }, 'papers-dir': { type: 'string' },
 		'download-assets': { type: 'boolean', default: false },
+		'image-quality': { type: 'string' },
 		'min-words': { type: 'string', default: '1000' }, 'require-section': { type: 'string', multiple: true, default: [] },
 		timeout: { type: 'string', default: '60000' }, interval: { type: 'string', default: '1000' }, settle: { type: 'string', default: '1500' },
 		once: { type: 'boolean', default: false }, help: { type: 'boolean', short: 'h' },
@@ -71,7 +73,7 @@ export function parseOptions(args) {
 	if (![interval, settle].every(value => Number.isSafeInteger(value) && value >= 100 && value <= 60000)) throw new Error('--interval and --settle must be integer milliseconds from 100 to 60000.');
 	const inbox = path.resolve(positionals[0]);
 	const forward = [];
-	for (const name of ['template', 'vault', 'papers-dir', 'download-assets', 'min-words', 'require-section', 'timeout']) {
+	for (const name of ['template', 'vault', 'papers-dir', 'download-assets', 'image-quality', 'min-words', 'require-section', 'timeout']) {
 		const value = values[name];
 		if (value === true) forward.push(`--${name}`);
 		else if (typeof value === 'string') forward.push(`--${name}`, value);

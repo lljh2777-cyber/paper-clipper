@@ -1,4 +1,4 @@
-# Usual Browser As The Primary Route
+# Usual-browser extension queue
 
 Use the modified extension in your usual Chrome/Edge browser to acquire papers.
 Its normal login stays in that browser. The dedicated Playwright browser remains
@@ -186,6 +186,7 @@ node scripts/save-paper.mjs "DOI" --fetch browser --login --download-assets
 ```
 
 `save-paper.mjs` retains its machine JSON interface and defaults for compatibility.
-`browser-queue.mjs` / `npm run paper:browser` is the primary usual-browser workflow;
-no silently changed default affects existing jobs. Exported Core contains the
+`browser-queue.mjs` / `npm run paper:browser` remains available for explicit
+extension requests. The [built-in browser](in-app-browser.md) is the default
+for the Codex Skill. Exported Core contains the
 local queue service, not the separately installed extension UI or branding.

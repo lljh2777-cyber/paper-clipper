@@ -6,7 +6,7 @@ import { before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parseHTML } from 'linkedom';
 import { marked } from 'marked';
-import { assetLimits, collectImages, fetchImage, imageExtension, isPublicAddress, localizeImages } from './paper-assets.mjs';
+import { assetLimits, collectImages, collectPlosFigures, fetchImage, imageAttachments, imageExtension, isPublicAddress, localizeImages } from './paper-assets.mjs';
 import { collectImageSources, imageDownloadCandidates } from '../src/utils/image-sources.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -18,6 +18,180 @@ before(async () => {
 	directory = await mkdtemp(path.join(root, 'output/browser-fetch/tests/assets-'));
 });
 const options = name => ({ output: path.join(directory, `${name}.md`), url: 'https://publisher.example/article' });
+
+const tiff = { contentType: 'image/tiff', bytes: Buffer.from('SUkqAAgAAAAJAAABAwABAAAAAQAAAAEBAwABAAAAAQAAAAIBAwABAAAACAAAAAMBAwABAAAAAQAAAAYBAwABAAAAAQAAABEBBAABAAAAegAAABUBAwABAAAAAQAAABYBBAABAAAAAQAAABcBBAABAAAAAQAAAAAAAAAA', 'base64') };
+const plos = 'https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0304215';
+const figureId = '10.1371/journal.pone.0304215.g001';
+const plosUrl = size => new URL('article/figure/image?' + (['large', 'original'].includes(size) ? 'download&' : '') + 'size=' + size + '&id=' + figureId, plos).href;
+const figure = `<div class="figure" data-doi="${figureId}">
+	<div class="img-box"><a href="${plosUrl('medium')}"><img src="article/figure/image?size=inline&amp;id=${figureId}"></a></div>
+	<div class="figure-inline-download"><a href="${plosUrl('large')}">PNG</a><a href="${plosUrl('original')}">TIFF</a></div></div>`;
+const plosDoc = (html = figure) => parseHTML('<html><body>' + html + '</body></html>').document;
+
+test('numbered assets use stable safe names, preserve repeated references and keep unrelated images distinct', async () => {
+	const input = [
+		'![Fig. 4: Atlas](/atlas.png)', '![thumbnail](/atlas.png#zoom)', '![Figure 4](/second.png)',
+		'![Table S2](/table.png)', '![Fig 1../../secret](/logo.png)', '![Fig 5](/conflict.png)', '![Fig 6](/conflict.png)',
+		'<img alt="Table 1" src="/table-one.png">',
+	].join('\n\n');
+	const { report, markdown } = await localizeImages(input, options('named'), { download: async () => image });
+	assert.equal(report.downloaded, 6);
+	assert.deepEqual(collectImages(markdown).map(i => path.basename(i.url)), [
+		'Fig-4.png', 'Fig-4.png', 'Fig-4-2.png', 'Table-S2.png', 'image-004.png', 'image-005.png', 'image-005.png', 'Table-1.png',
+	]);
+});
+
+test('image quality limits PLOS requests and leaves identical Markdown names and captions in all modes', async () => {
+	for (const [quality, sizes] of [['standard', ['inline']], ['hd', ['large']], ['hd-original', ['large', 'original']]]) {
+		const calls = [];
+		const { markdown, report } = await localizeImages('![Fig 1](' + plosUrl('inline') + ')\n\nLegend.',
+			{ ...options(quality), url: plos, document: plosDoc(), imageQuality: quality }, {
+				download: async (url, config) => { calls.push(url); return config.tiff ? tiff : image; },
+			});
+		assert.equal(report.quality, quality);
+		assert.deepEqual(calls, sizes.map(plosUrl));
+		assert.equal(report.items[0].displaySize, sizes[0]);
+		assert.equal(report.originals?.downloaded ?? 0, sizes.length - 1);
+		assert.match(markdown, /\/Fig-1.png>\)\n\nLegend\.$/);
+	}
+});
+
+test('HD keeps a working embedded image when the publisher has no accessible larger copy', async () => {
+	const calls = [];
+	const { report } = await localizeImages('![Fig 1](' + plosUrl('inline') + ')',
+		{ ...options('hd-fallback'), url: plos, document: plosDoc(), imageQuality: 'hd' }, {
+			download: async url => { calls.push(url); if (url !== plosUrl('inline')) throw new Error('denied'); return image; },
+		});
+	assert.deepEqual(calls, ['large', 'medium', 'inline'].map(plosUrl));
+	assert.equal(report.items[0].selection, 'original-fallback');
+	assert.equal(report.originals, undefined);
+});
+
+test('publisher declarations select matching figures only, including after a serialized handoff', () => {
+	const fixtures = [
+		['https://www.sciencedirect.com/science/article/pii/S123456789', 'https://ars.els-cdn.com/content/image/1-s2.0-S123456789-gr1.jpg',
+			'https://ars.els-cdn.com/content/image/1-s2.0-S123456789-gr1_lrg.jpg'],
+		['https://www.science.org/doi/10.1126/science.example', 'https://www.science.org/cms/asset/id-a/science.example-f1_small.jpeg',
+			'https://www.science.org/cms/asset/id-b/science.example-f1.jpeg'],
+		['https://onlinelibrary.wiley.com/doi/full/10.1002/test.23', 'https://onlinelibrary.wiley.com/cms/asset/id-a/test23-fig-0001-m.png',
+			'https://onlinelibrary.wiley.com/cms/asset/id-b/test23-fig-0001.png'],
+		['https://pmc.ncbi.nlm.nih.gov/articles/PMC1234/', 'https://cdn.ncbi.nlm.nih.gov/pmc/blobs/9a/aa11/study-F1.jpg',
+			'https://cdn.ncbi.nlm.nih.gov/pmc/blobs/9a/bb22/study-F1.png'],
+	];
+	for (const [page, small, large] of fixtures) {
+		const doc = plosDoc('<figure><div class="image-container"><img src="' + small + '"></div><a href="' + large + '">Download high resolution image</a></figure>');
+		const hints = JSON.parse(JSON.stringify(collectImageSources(doc, page)));
+		assert.deepEqual(imageDownloadCandidates(small, page, hints), [large, small]);
+		assert.deepEqual(imageDownloadCandidates(small, page, hints, 'standard'), [small]);
+		assert.deepEqual(imageDownloadCandidates(small, page, {}, 'hd'), [small]);
+		for (const bad of [large.replace(/1(?=(?:_lrg)?\.\w+$)/, '2'), large + '?Signature=private', large.replace(new URL(large).hostname, 'other.example'),
+			large.replace('https:', 'http:'), large.replace(/\.\w+$/, '.html')]) {
+			assert.deepEqual(imageDownloadCandidates(small, page, { [small]: { large: bad } }), [small]);
+		}
+		assert.deepEqual(imageDownloadCandidates(small, page.replace(new URL(page).hostname, 'publisher.example'), hints), [small]);
+		assert.deepEqual(imageDownloadCandidates(small + '?token=signed', page, hints), [small + '?token=signed']);
+	}
+	const [page, small, large] = fixtures[0];
+	assert.deepEqual(imageDownloadCandidates(small, page.replace('S123456789', 'S9999'), { [small]: { large } }), [small]);
+	const [pmc, blob, target] = fixtures[3];
+	assert.deepEqual(imageDownloadCandidates(blob, pmc, { [blob]: { large: target.replace('/9a/', '/8b/') } }), [blob]);
+});
+
+test('the largest declared responsive variant and a same-figure TIFF are separate, optional downloads', async () => {
+	const page = 'https://onlinelibrary.wiley.com/doi/full/10.1002/test.23';
+	const small = 'https://onlinelibrary.wiley.com/cms/asset/a/test23-fig-0001-m.png';
+	const large = 'https://onlinelibrary.wiley.com/cms/asset/c/test23-fig-0001.png';
+	const original = large.replace('/c/', '/d/').replace('.png', '.tif');
+	const doc = plosDoc('<figure><img src="' + small + '" srcset="' + small + ' 300w, ' + large.replace('/c/', '/b/') +
+		' 600w, ' + large + ' 2100w"><a href="' + original + '">TIFF</a></figure>');
+	const hints = collectImageSources(doc, page);
+	assert.deepEqual(hints[small], { large, original });
+	assert.deepEqual(hints[large], { original });
+	const calls = [];
+	const { report } = await localizeImages('![Fig 2](' + small + ')', { ...options('wiley'), url: page, document: doc }, {
+		download: async (url, config) => { calls.push(url); return config.tiff ? tiff : image; },
+	});
+	assert.deepEqual(calls, [large, original]);
+	assert.equal(report.originals.downloaded, 1);
+	assert.equal(path.basename(report.items[0].original.file), 'Fig-2.tif');
+});
+
+test('Frontiers IPX and Springer Nature upgrades keep article identifiers and signed URLs intact', () => {
+	const page = 'https://www.frontiersin.org/journals/genetics/articles/10.3389/fgene.2022.1068075/full';
+	const full = 'https://www.frontiersin.org/files/Articles/1068075/xml-images/fgene-13-1068075-g001.webp';
+	const thumb = 'https://www.frontiersin.org/api/ipx/w=340&f=webp/' + full;
+	assert.deepEqual(imageDownloadCandidates(thumb, page), [full, thumb]);
+	assert.deepEqual(imageDownloadCandidates(thumb, page, {}, 'standard'), [thumb]);
+	for (const invalid of [thumb.replace(full, full.replace('www.frontiersin.org', 'other.example')), thumb + '?token=keep',
+		thumb.replace('1068075/', '1234567/'), thumb.replace('g001', 'e001')]) {
+		assert.deepEqual(imageDownloadCandidates(invalid, page), [invalid]);
+	}
+	const medium = 'https://media.springernature.com/m685/springer-static/image/art%3A10.1038%2Fsample/MediaObjects/1.png';
+	assert.deepEqual(imageDownloadCandidates(medium, 'https://www.nature.com/articles/sample'), [medium.replace('/m685/', '/full/'), medium]);
+	assert.deepEqual(imageDownloadCandidates(medium, page, {}, 'standard'), [medium]);
+});
+
+test('PLOS upgrades only explicit links for the same publisher, paper and numbered figure', () => {
+	const links = collectPlosFigures(plosDoc(), plos);
+	assert.deepEqual(links.get(plosUrl('inline')), { large: plosUrl('large'), medium: plosUrl('medium'), original: plosUrl('original') });
+	for (const bad of [plos.replace('plos.org', 'plos.org.example'), plos.replace('0304215', '0304216')]) {
+		assert.equal(collectPlosFigures(plosDoc(), bad).size, 0);
+	}
+	assert.equal(collectPlosFigures(plosDoc(figure.replaceAll('.g001', '.e001')), plos).size, 0);
+	for (const bad of [plosUrl('large').replace('.g001', '.g002'), plosUrl('large').replace('plosone', 'plosbiology'),
+		plosUrl('large') + '&key=extra', plosUrl('large').replace('journals.plos.org', '127.0.0.1')]) {
+		assert.equal(collectPlosFigures(plosDoc(figure.replace(plosUrl('large'), bad)), plos).get(plosUrl('inline')).large, undefined);
+	}
+});
+
+test('PLOS embeds a declared PNG, keeps a separate TIFF once and preserves the two occurrences', async () => {
+	const calls = [];
+	const src = plosUrl('inline');
+	const reportAndText = await localizeImages(`![Fig 1](${src}) [![thumbnail](${src})](${plosUrl('medium')})`,
+		{ ...options('plos'), url: plos, document: plosDoc() }, {
+			download: async (url, config) => { calls.push(url); return config.tiff ? tiff : image; },
+		});
+	const { report, markdown } = reportAndText;
+	assert.deepEqual(calls, [plosUrl('large'), plosUrl('original')]);
+	assert.equal(report.downloaded, 1);
+	assert.equal(report.bytes, png.length + tiff.bytes.length);
+	assert.deepEqual(report.originals, { downloaded: 1, failed: 0, bytes: tiff.bytes.length });
+	const [item] = report.items;
+	assert.equal(item.displaySize, 'large');
+	assert.equal(path.basename(item.file), 'Fig-1.png');
+	assert.equal(path.basename(item.original.file), 'Fig-1.tif');
+	assert.deepEqual([item.width, item.height], [1, 1]);
+	assert.deepEqual(collectImages(markdown).map(i => i.url), [item.relativePath, item.relativePath]);
+	assert.ok(markdown.endsWith('](' + plosUrl('medium') + ')'));
+	assert.deepEqual(await readFile(item.file), png);
+	assert.deepEqual(await readFile(item.original.file), tiff.bytes);
+	assert.equal(imageAttachments(item).length, 2);
+	assert.throws(() => imageAttachments({ ...item, original: { ...item.original, file: '../other.tif' } }), /companion path/);
+	assert.throws(() => imageExtension(tiff.bytes, 'image/tiff'), /Unsupported/);
+	assert.throws(() => imageExtension(tiff.bytes.subarray(0, 15), 'image/tiff', { tiff: true }), /Truncated/);
+});
+
+test('PLOS falls back to declared medium or inline and reports failed or over-budget TIFFs separately', async () => {
+	for (const allowed of ['medium', 'inline']) {
+		const calls = [];
+		const { report } = await localizeImages('![A](' + plosUrl('inline') + ')', { ...options('plos-fallback'), url: plos, document: plosDoc() }, {
+			limits: { ...assetLimits, maxTotalBytes: allowed === 'inline' ? png.length : assetLimits.maxTotalBytes },
+			download: async url => {
+				calls.push(url);
+				if (url === plosUrl('original')) return { bytes: png, contentType: 'image/tiff' };
+				if (url !== plosUrl(allowed)) throw new Error('HTTP 404');
+				return image;
+			},
+		});
+		assert.deepEqual(calls, ['large', 'medium', allowed === 'medium' ? 'original' : 'inline'].map(plosUrl));
+		assert.equal(report.items[0].displaySize, allowed);
+		assert.equal(report.originals.failed, 1);
+		assert.match(report.items[0].original.error, allowed === 'inline' ? /byte limit/ : /Invalid TIFF/);
+		assert.equal(report.status, 'complete');
+		assert.equal(report.bytes, png.length);
+		assert.deepEqual(await readdir(report.directory), ['Fig-1.png']);
+	}
+});
 
 test('selects only supported high-resolution sources without guessing Cell asset IDs or altering signed queries', () => {
 	const page = 'https://www.cell.com/cell/fulltext/test';

@@ -1,19 +1,28 @@
-import { fromMarkdown } from 'mdast-util-from-markdown';
-import type { RootContent, Definition } from 'mdast';
+import { indexMarkdown, imageEdits, applyEdits } from './markdown-images.mjs';
 import { zip, strToU8 } from 'fflate';
+import { createIntegrity, imageRecord, type ImageRecord } from './paper-integrity.mjs';
 import { normalizeDoi, paperFolderName, paperTranslationMetadata, type PaperIdentity } from './paper-bundle';
-import { imageDownloadCandidates } from './image-sources.mjs';
+import { plosFigureId, defaultImageQuality, isImageQuality, type ImageQuality, type ImageSources } from './image-sources.mjs';
+import { imageLimits, imageTimeout as IMAGE_DOWNLOAD_TIMEOUT_MS, retryDelays as IMAGE_DOWNLOAD_RETRY_DELAYS_MS,
+	isRetryableImageStatus, imageExtension, imageJobs, selectDisplayImage, displayDetails, type DisplayImage } from './image-policy.mjs';
 import { preparePaperAttachments, type PaperAttachment } from './paper-attachments';
 import { unassessedManualExportChecks, markdownSha256, ManualExportCheckContext, ManualExportChecks } from './manual-export-report';
 
-const MAX_IMAGE = 20 * 1024 * 1024;
-const MAX_TOTAL = 100 * 1024 * 1024;
-const IMAGE_DOWNLOAD_TIMEOUT_MS = 30000;
+const { file: MAX_IMAGE, total: MAX_TOTAL, count: MAX_FILES } = imageLimits;
 export const IMAGE_DOWNLOAD_CONCURRENCY = 3;
-export const IMAGE_DOWNLOAD_RETRY_DELAYS_MS = [300, 900];
+export { IMAGE_DOWNLOAD_RETRY_DELAYS_MS, isRetryableImageStatus };
 interface ImageRequestFailure { imageNumber: number; url: string; httpStatus?: number }
-interface DownloadedImage { bytes: Uint8Array; extension: string; selection: 'preferred' | 'original-fallback' | 'original' }
+type DownloadedImage = DisplayImage & { tiff?: Uint8Array };
+interface ImageSelection {
+	file: string;
+	selection: DownloadedImage['selection'];
+	displaySize?: string;
+	width?: number;
+	height?: number;
+	original?: { status: 'downloaded'; file: string; bytes: number } | { status: 'failed'; reason: ImageArchiveError['reason'] };
+}
 export interface ImageDownloadSession {
+	quality?: ImageQuality;
 	completed: Map<string, DownloadedImage>;
 	retryAt: Map<string, number>;
 }
@@ -28,20 +37,6 @@ export class ImageArchiveError extends Error {
 class ImageResponseError extends ImageArchiveError {
 	constructor(reason: ImageArchiveError['reason'], public readonly status: number, public readonly retryAfter?: string | null) { super(reason); }
 }
-export function isRetryableImageStatus(status: number): boolean {
-	return status === 408 || status === 429 || (status >= 500 && status <= 599);
-}
-
-function imageType(bytes: Uint8Array, mime: string): string | undefined {
-	const head = new TextDecoder('ascii').decode(bytes.slice(0, 32));
-	const type = mime.split(';')[0].trim().toLowerCase();
-	if (type === 'image/png' && [137, 80, 78, 71, 13, 10, 26, 10].every((v, i) => bytes[i] === v)) return 'png';
-	if (type === 'image/jpeg' && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return 'jpg';
-	if (type === 'image/gif' && /^GIF8[79]a/.test(head)) return 'gif';
-	if (type === 'image/webp' && head.startsWith('RIFF') && head.slice(8, 12) === 'WEBP') return 'webp';
-	if (type === 'image/avif' && head.slice(4, 8) === 'ftyp' && /avif|avis/.test(head.slice(8))) return 'avif';
-}
-
 function imageUrl(value: string, source: string): string {
 	const url = new URL(value, source);
 	const host = url.hostname.toLowerCase();
@@ -55,18 +50,6 @@ function imageUrl(value: string, source: string): string {
 
 const plos = 'https://journals.plos.org';
 const plosStorage = 'https://corpus-prod.f505aadad1e46610c8f8563037eb3c4b.r2.cloudflarestorage.com';
-
-function plosFigure(url: URL, source: string): string | undefined {
-	if (url.origin !== plos) return;
-	const page = new URL(source);
-	const figure = url.searchParams.get('id') ?? '';
-	const match = /^(10\.1371\/journal\.[a-z]+\.\d+)\.g\d+$/.exec(figure);
-	if (page.origin === plos && /^\/[a-z]+\/article$/.test(page.pathname) &&
-		url.pathname === page.pathname + '/figure/image' && match && page.searchParams.get('id') === match[1] &&
-		url.searchParams.getAll('id').length === 1 && url.searchParams.getAll('size').length === 1 &&
-		Array.from(url.searchParams.keys()).every(key => ['id', 'size', 'download'].includes(key)) &&
-		/^(inline|medium|large)$/.test(url.searchParams.get('size') ?? '')) return figure;
-}
 
 function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
 	if (signal?.aborted) return Promise.reject(new ImageArchiveError('download'));
@@ -83,12 +66,16 @@ function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
 	});
 }
 
-async function downloadOnce(url: string, source: string, maxBytes: number, batchSignal?: AbortSignal) {
+async function downloadOnce(url: string, source: string, maxBytes: number, batchSignal?: AbortSignal, tiff = false) {
 	const timeout = AbortSignal.timeout(IMAGE_DOWNLOAD_TIMEOUT_MS);
 	const signal = batchSignal ? AbortSignal.any([timeout, batchSignal]) : timeout;
 	const options: RequestInit = { credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal };
-	const figure = plosFigure(new URL(url), source);
-	if (!figure) return readImage(await fetch(url, options), maxBytes);
+	const request = new URL(url);
+	const figure = request.origin === plos && plosFigureId(request, source);
+	const size = request.searchParams.get('size');
+	if (tiff && (figure ? size !== 'original' || request.searchParams.get('download') !== '' : !/\.tiff?$/i.test(request.pathname))) throw new ImageArchiveError('unsupported');
+	if (figure && size === 'original' && !tiff) throw new ImageArchiveError('unsupported');
+	if (!figure) return readImage(await fetch(url, options), maxBytes, tiff ? 'tif' : undefined);
 
 	// Fetch hides Location on manual redirects. The frame's CSP checks every
 	// network hop before it is sent, including intermediate redirects.
@@ -117,14 +104,17 @@ async function downloadOnce(url: string, source: string, maxBytes: number, batch
 		}
 		if (response.redirected) {
 			const target = new URL(response.url);
-			const asset = /^\/(10\.1371\/journal\.[a-z]+\.\d+)\/\d+\/([^/]+)\.PNG_[IML]$/i.exec(target.pathname);
+			// PLOS uses separate storage objects for inline, medium, large and TIFF.
+			// Never accept a thumbnail redirect as the high-resolution copy.
+			const suffix = tiff ? 'tif' : 'PNG_' + size![0].toUpperCase();
+			const asset = /^\/(10\.1371\/journal\.[a-z]+\.\d+)\/\d+\/([^/]+)\.(PNG_[IML]|tif)$/i.exec(target.pathname);
 			if (target.origin !== plosStorage || !asset || asset[1] !== figure.replace(/\.g\d+$/, '') ||
-				'10.1371/journal.' + asset[2] !== figure) {
+				'10.1371/journal.' + asset[2] !== figure || asset[3].toLowerCase() !== suffix.toLowerCase()) {
 				await response.body?.cancel();
 				throw new ImageArchiveError('download');
 			}
 		}
-		return await readImage(response, maxBytes);
+		return await readImage(response, maxBytes, tiff ? 'tif' : 'png');
 	} finally { frame.remove(); }
 }
 
@@ -140,7 +130,7 @@ function retryAfterDelay(header: string | null | undefined): number | undefined 
 	if (Number.isFinite(date)) return Math.max(0, date - Date.now());
 }
 
-async function download(url: string, source: string, maxBytes: number, batchSignal: AbortSignal, session: ImageDownloadSession) {
+async function download(url: string, source: string, maxBytes: number, batchSignal: AbortSignal, session: ImageDownloadSession, tiff = false) {
 	const origin = new URL(url).origin;
 	for (let attempt = 0; ; attempt++) {
 		// A 429 cooldown applies to every worker and to fallback URLs on this origin.
@@ -150,7 +140,7 @@ async function download(url: string, source: string, maxBytes: number, batchSign
 		}
 		if (batchSignal.aborted) throw new ImageArchiveError('download');
 		try {
-			return await downloadOnce(url, source, maxBytes, batchSignal);
+			return await downloadOnce(url, source, maxBytes, batchSignal, tiff);
 		} catch (error) {
 			const responseError = error instanceof ImageResponseError ? error : undefined;
 			const status = responseError?.status;
@@ -167,7 +157,7 @@ async function download(url: string, source: string, maxBytes: number, batchSign
 	}
 }
 
-async function readImage(response: Response, maxBytes: number): Promise<{ bytes: Uint8Array; extension: string }> {
+async function readImage(response: Response, maxBytes: number, expected?: 'png' | 'tif'): Promise<{ bytes: Uint8Array; extension: string }> {
 	if (!response.ok || !response.body) {
 		await response.body?.cancel();
 		throw new ImageResponseError('download', response.status, response.headers.get('Retry-After'));
@@ -191,52 +181,50 @@ async function readImage(response: Response, maxBytes: number): Promise<{ bytes:
 	const bytes = new Uint8Array(size);
 	let offset = 0;
 	for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
-	const extension = imageType(bytes, response.headers.get('content-type') ?? '');
-	if (!extension) throw new ImageResponseError('unsupported', response.status);
+	const contentType = response.headers.get('content-type') ?? '';
+	let extension: string;
+	try { extension = imageExtension(bytes, contentType, { tiff: expected === 'tif' }); }
+	catch { throw new ImageResponseError('unsupported', response.status); }
+	if (expected && extension !== expected) throw new ImageResponseError('unsupported', response.status);
 	return { bytes, extension };
 }
 
 export function inspectArchiveMarkdown(markdown: string, source: string) {
 	if (markdown.length > 5 * 1024 * 1024) throw new ImageArchiveError('limit');
-	const frontmatter = markdown.match(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/)?.[0] ?? '';
-	const tree = fromMarkdown(markdown.slice(frontmatter.length));
-	const nodes: RootContent[] = [];
-	const walk = (node: RootContent) => {
-		nodes.push(node);
-		if ('children' in node) node.children.forEach(child => walk(child as RootContent));
-	};
-	tree.children.forEach(walk);
-	const definitions = new Map<string, Definition>();
-	for (const node of nodes) if (node.type === 'definition' && !definitions.has(node.identifier)) definitions.set(node.identifier, node);
-	const images: { start: number; end: number; url: string; alt: string; title?: string | null }[] = [];
+	const { frontmatter, tree, nodes, definitions, images } = indexMarkdown(markdown);
 	for (const node of nodes) {
 		// Fail explicitly instead of promising an offline archive with unhandled embeds.
 		if (node.type === 'text' && node.value.includes('![[')) throw new ImageArchiveError('unsupported');
 		if (node.type === 'html' && /<(?:img|picture|svg|video|audio|iframe|object|embed)\b|\b(?:src|srcset|style)\s*=/i.test(node.value)) throw new ImageArchiveError('unsupported');
-		if (node.type !== 'image' && node.type !== 'imageReference') continue;
-		const definition = node.type === 'image' ? node : definitions.get(node.identifier);
-		if (!definition || node.position?.start.offset === undefined || node.position.end.offset === undefined) throw new ImageArchiveError('unsupported');
-		images.push({ start: frontmatter.length + node.position.start.offset, end: frontmatter.length + node.position.end.offset,
-			url: imageUrl(definition.url, source), alt: node.alt ?? '', title: definition.title });
 	}
+	for (const image of images) image.url = imageUrl(image.url, source);
 	const urls = [...new Set(images.map(image => image.url))];
-	if (urls.length > 200) throw new ImageArchiveError('limit');
+	if (urls.length > MAX_FILES) throw new ImageArchiveError('limit');
 	return { frontmatter, tree, nodes, definitions, images, urls };
 }
 
 export async function prepareImageFiles(markdown: string, source: string,
-	onProgress: (done: number, total: number) => void = () => {}, imageSources: Record<string, string> = {},
+	onProgress: (done: number, total: number) => void = () => {}, imageSources: ImageSources = {},
 	checkContext?: ManualExportCheckContext, figureLinks: Record<string, string> = {}, attachments: PaperAttachment[] = [], bibtex?: string,
-	session = createImageDownloadSession()): Promise<{ files: Record<string, Uint8Array>; imageCount: number; checks: ManualExportChecks }> {
+	session = createImageDownloadSession(), quality: ImageQuality = defaultImageQuality): Promise<{ files: Record<string, Uint8Array>; imageCount: number; checks: ManualExportChecks }> {
+	if (!isImageQuality(quality)) throw new ImageArchiveError('unsupported');
+	// A retry may reuse bytes only for the same resolution policy.
+	if (session.quality !== quality) session.completed.clear();
+	session.quality = quality;
 	const { frontmatter, nodes, definitions, images, urls } = inspectArchiveMarkdown(markdown, source);
 	const checks = checkContext?.inputSha256 === await markdownSha256(markdown) ? checkContext.report : unassessedManualExportChecks();
 	const files: Record<string, Uint8Array> = Object.create(null);
 	const destinations = new Map<string, string>();
-	const selections: { file: string; selection: DownloadedImage['selection'] }[] = [];
-	const pending = urls.map((url, index) => ({ url, index })).filter(({ url }) => !session.completed.has(url));
+	const plosPreviews = new Map<string, string>();
+	const selections: ImageSelection[] = [];
+	const jobs = imageJobs(images, source, imageSources, quality);
+	const originals = jobs.filter(job => job.original);
+	const originalCounts = { downloaded: 0, failed: 0, bytes: 0 };
+	const pending = jobs.filter(({ url }) => !session.completed.has(url));
+	const steps = jobs.length + originals.length;
 	let completed = urls.length - pending.length;
 	let total = urls.reduce((bytes, url) => bytes + (session.completed.get(url)?.bytes.length ?? 0), 0);
-	onProgress(completed, urls.length);
+	onProgress(completed, steps);
 	if (urls.length > 0) {
 		const controller = new AbortController();
 		let next = 0;
@@ -252,33 +240,21 @@ export async function prepareImageFiles(markdown: string, source: string,
 				try {
 					const remaining = MAX_TOTAL - total;
 					if (remaining <= 0) throw new ImageArchiveError('limit', imageNumber);
-					const candidates = imageDownloadCandidates(url, source, imageSources);
 					const requests: ImageRequestFailure[] = [];
-					let result: Awaited<ReturnType<typeof download>> | undefined;
-					let selected = 0;
-					for (const [candidateIndex, candidate] of candidates.entries()) {
-						if (controller.signal.aborted) return;
+					const result = await selectDisplayImage(item, async candidate => {
 						try {
-							result = await download(imageUrl(candidate, source), source, Math.min(MAX_IMAGE, remaining), controller.signal, session);
-							selected = candidateIndex;
-							break;
+							return await download(imageUrl(candidate, source), source, Math.min(MAX_IMAGE, remaining), controller.signal, session);
 						} catch (error) {
-							if (controller.signal.aborted) return;
 							requests.push({ imageNumber, url: candidate, httpStatus: error instanceof ImageResponseError ? error.status : undefined });
-							if (candidateIndex === candidates.length - 1) throw new ImageArchiveError(error instanceof ImageArchiveError ? error.reason : 'download', imageNumber, requests);
+							throw new ImageArchiveError(error instanceof ImageArchiveError ? error.reason : 'download', imageNumber, requests);
 						}
-					}
+					}, controller.signal);
 					if (controller.signal.aborted) return;
-					const { bytes, extension } = result!;
-					if (total + bytes.length > MAX_TOTAL) throw new ImageArchiveError('limit', imageNumber);
-					total += bytes.length;
-					session.completed.set(url, {
-						bytes,
-						extension,
-						selection: candidates.length === 1 ? 'original' : selected === 0 ? 'preferred' : 'original-fallback',
-					});
+					if (total + result.bytes.length > MAX_TOTAL) throw new ImageArchiveError('limit', imageNumber);
+					total += result.bytes.length;
+					session.completed.set(url, result);
 					completed++;
-					onProgress(completed, urls.length);
+					onProgress(completed, steps);
 				} catch (error) {
 					if (controller.signal.aborted) return;
 					const failure = error instanceof ImageArchiveError ? error : new ImageArchiveError('download', imageNumber);
@@ -294,29 +270,76 @@ export async function prepareImageFiles(markdown: string, source: string,
 			const first = errors.find(error => error.reason !== 'download') ?? errors[0];
 			throw new ImageArchiveError(first.reason, first.imageNumber, errors.flatMap(error => error.requests));
 		}
-		for (const [index, url] of urls.entries()) {
+		for (const { url, stem, plos } of jobs) {
 			const item = session.completed.get(url)!;
-			const destination = `images/image-${index + 1}.${item.extension}`;
+			const destination = `images/${stem}.${item.extension}`;
 			files[destination] = item.bytes;
 			destinations.set(url, destination);
-			selections.push({ file: destination, selection: item.selection });
+			const selection: ImageSelection = { file: destination, ...displayDetails(item) };
+			if (plos && item.displaySize) {
+				if (plos.medium && item.displaySize !== 'inline') plosPreviews.set(url, plos.medium);
+				const display = item.displaySize === 'large' ? plos.large : item.displaySize === 'medium' ? plos.medium : undefined;
+				if (display) destinations.set(display, destination);
+			}
+			selections.push(selection);
 		}
+
+		// Finish every required display image before spending remaining space on
+		// companion TIFFs. Reuse the save session's concurrency and rate limits.
+		let nextOriginal = 0;
+		async function originalWorker() {
+			while (nextOriginal < originals.length) {
+				const position = nextOriginal++;
+				const { index, url, stem } = originals[position];
+				const original = originals[position].original!;
+				const item = session.completed.get(url)!;
+				try {
+					const remaining = MAX_TOTAL - total;
+					if (urls.length + position >= MAX_FILES || remaining <= 0) throw new ImageArchiveError('limit');
+					const bytes = item.tiff ?? (await download(original, source, Math.min(MAX_IMAGE, remaining), controller.signal, session, true)).bytes;
+					if (total + bytes.length > MAX_TOTAL) throw new ImageArchiveError('limit');
+					item.tiff = bytes;
+					total += bytes.length;
+					const file = `images/${stem}.tif`;
+					files[file] = bytes;
+					destinations.set(original, file);
+					selections[index].original = { status: 'downloaded', file, bytes: bytes.length };
+					originalCounts.downloaded++;
+					originalCounts.bytes += bytes.length;
+				} catch (error) {
+					selections[index].original = { status: 'failed', reason: error instanceof ImageArchiveError ? error.reason : 'download' };
+					originalCounts.failed++;
+				}
+				onProgress(++completed, steps);
+			}
+		}
+		await Promise.all(Array.from({ length: Math.min(IMAGE_DOWNLOAD_CONCURRENCY, originals.length) }, () => originalWorker()));
 	}
 	const supplements = await preparePaperAttachments(attachments);
 	Object.assign(files, supplements.files);
 	for (const [url, destination] of supplements.destinations) destinations.set(url, destination);
 	const escape = (text: string) => text.replace(/[\\[\]"]/g, '\\$&').replace(/\r?\n/g, ' ');
-	const edits: { start: number; end: number; replacement: string }[] = [];
-	for (const image of images) {
-		const replacement = `![${escape(image.alt)}](<${destinations.get(image.url)}>${image.title ? ` "${escape(image.title)}"` : ''})`;
-		edits.push({ start: image.start, end: image.end, replacement });
-	}
+	const edits = imageEdits(images, destinations);
 	for (const node of nodes) {
 		if (node.type !== 'link' && node.type !== 'linkReference') continue;
 		const definition = node.type === 'link' ? node : definitions.get(node.identifier);
 		if (!definition || !node.children.length || node.position?.start.offset === undefined || node.position.end.offset === undefined) continue;
 		const start = frontmatter.length + node.position.start.offset, end = frontmatter.length + node.position.end.offset;
-		if (images.some(image => image.start >= start && image.end <= end)) continue;
+		const embedded = images.find(image => image.start >= start && image.end <= end);
+		if (embedded) {
+			// PLOS wraps the inline figure in a link to a smaller remote preview.
+			// Only edit that wrapper's destination, keeping the image edit separate.
+			const preview = plosPreviews.get(embedded.url);
+			if (preview && node.type === 'link' && node.children.length === 1 && embedded.start === start + 1) {
+				let href: string;
+				try { href = new URL(node.url, source).href; } catch { continue; }
+				if (href === preview) {
+					const title = node.title ? ` "${escape(node.title)}"` : '';
+					edits.push({ start: embedded.end, end, replacement: `](<${destinations.get(embedded.url)}>${title})` });
+				}
+			}
+			continue;
+		}
 		let destination: string | undefined;
 		try {
 			const url = new URL(definition.url, source).href;
@@ -329,20 +352,30 @@ export async function prepareImageFiles(markdown: string, source: string,
 		const label = markdown.slice(frontmatter.length + first, frontmatter.length + last);
 		edits.push({ start, end, replacement: `[${label}](<${destination}>${definition.title ? ` "${escape(definition.title)}"` : ''})` });
 	}
-	for (const edit of edits.sort((a, b) => b.start - a.start)) {
-		markdown = markdown.slice(0, edit.start) + edit.replacement + markdown.slice(edit.end);
-	}
+	markdown = applyEdits(markdown, edits);
 	files['paper.md'] = strToU8(markdown);
+	const records: ImageRecord[] = [];
+	for (const { index, url, original, stem } of jobs) {
+		const item = session.completed.get(url)!;
+		records.push(await imageRecord(source, selections[index].file, item.selectedUrl, item.bytes, selections[index]));
+		if (original) records.push(await imageRecord(source, 'images/' + stem + '.tif', original, item.tiff));
+	}
 	const finalChecks: ManualExportChecks = { ...checks,
+		integrity: await createIntegrity(source, quality, checks === checkContext?.report ? checkContext.content : undefined, markdown, records),
 		...(supplements.count ? { attachments: { selected: supplements.count, downloaded: supplements.count, scope: 'http-type-signature', contentSafety: 'not-assessed' as const } } : {}),
-		images: { status: 'passed', scope: 'referenced-images-http-mime-signature', downloaded: urls.length,
-			originalFallbacks: selections.filter(item => item.selection === 'original-fallback').length },
+		images: { status: 'passed', quality, scope: 'referenced-images-http-mime-signature', downloaded: urls.length,
+			originalFallbacks: selections.filter(item => item.selection === 'original-fallback' || item.selection === 'medium-fallback').length,
+			...(originals.length ? { originals: originalCounts } : {}) },
 	};
+	const { source: origin, files: entries, ...summary } = finalChecks.integrity!;
+	const urlsByPath = Object.fromEntries(entries.filter(f => f.url).map(f => [f.path, f.url]));
+	const recovery = Object.keys(urlsByPath).length ? { source: origin, urls: urlsByPath } : undefined;
 	files['checks.json'] = strToU8(JSON.stringify({ ...finalChecks,
+		integrity: { ...summary, recoveryFile: recovery && 'image-report.json', files: entries.map(({ url, ...file }) => file) },
 		artifact: { file: 'paper.md', algorithm: 'sha256', value: await markdownSha256(markdown) },
 	}, null, 2) + '\n');
-	if (selections.some(item => item.selection !== 'original')) files['image-report.json'] = strToU8(JSON.stringify({
-		schemaVersion: 1, policy: 'prefer-publisher-high-resolution', items: selections,
+	if (recovery || selections.some(item => quality !== defaultImageQuality || item.selection !== 'original' || item.displaySize || item.original)) files['image-report.json'] = strToU8(JSON.stringify({
+		schemaVersion: 1, quality, policy: quality === 'standard' ? 'embedded' : 'prefer-publisher-high-resolution', items: selections, recovery,
 	}, null, 2) + '\n');
 	if (bibtex?.trim()) {
 		files['citation.bib'] = strToU8(bibtex.endsWith('\n') ? bibtex : bibtex + '\n');
@@ -350,14 +383,21 @@ export async function prepareImageFiles(markdown: string, source: string,
 	return { files, imageCount: urls.length, checks: finalChecks };
 }
 
+export function repairDownloader() {
+	const session = createImageDownloadSession();
+	const controller = new AbortController();
+	return async (url: string, source: string, maxBytes: number, tiff: boolean) =>
+		(await download(url, source, maxBytes, controller.signal, session, tiff)).bytes;
+}
+
 export async function createImageArchive(markdown: string, title: string, source: string,
-	onProgress: (done: number, total: number) => void = () => {}, imageSources: Record<string, string> = {},
+	onProgress: (done: number, total: number) => void = () => {}, imageSources: ImageSources = {},
 	checkContext?: ManualExportCheckContext, identity: PaperIdentity = { doi: null, published: null }, figureLinks: Record<string, string> = {}, attachments: PaperAttachment[] = [], bibtex?: string,
-	session?: ImageDownloadSession): Promise<{ bytes: Uint8Array; fileName: string; imageCount: number; checks: ManualExportChecks }> {
+	session?: ImageDownloadSession, quality?: ImageQuality): Promise<{ bytes: Uint8Array; fileName: string; imageCount: number; checks: ManualExportChecks }> {
 	const doi = normalizeDoi(identity.doi);
 	if (identity.doi && !doi) throw new Error('Invalid paper DOI');
 	identity = { ...identity, doi };
-	const prepared = await prepareImageFiles(markdown, source, onProgress, imageSources, checkContext, figureLinks, attachments, bibtex, session);
+	const prepared = await prepareImageFiles(markdown, source, onProgress, imageSources, checkContext, figureLinks, attachments, bibtex, session, quality);
 	const id = crypto.randomUUID();
 	const root = paperFolderName(title, identity, id);
 	const metadata = await paperTranslationMetadata({ title, source, identity }, prepared, id);

@@ -11,11 +11,11 @@ const files = unzipSync(await readFile(archive));
 const artifacts = new Set([
 	'manifest.json', 'LICENSE.txt', 'THIRD_PARTY_NOTICES.md', 'LICENSE-lucide.txt', 'LICENSE-fflate.txt',
 	'browser-polyfill.min.js', 'flatten-shadow-dom.js', 'icons/paper-clipper.svg', ...Object.values(manifest.icons),
-	'content-loader.js', 'background.js', 'content.js', 'reader-script.js', 'reader-page.js',
-	'popup.js', 'settings.js', 'highlights.js', 'paper-library.js', 'paper-queue.js', 'paper-save.js',
-	'style.css', 'highlighter.css', 'reader.css',
+	'background.js', 'content.js',
+	'popup.js', 'settings.js', 'paper-library.js', 'paper-queue.js', 'paper-save.js',
+	'style.css', 'embedded.css',
 	'paper-library.css', 'paper-queue.css', 'paper-save.css', 'popup.html', 'side-panel.html',
-	'settings.html', 'reader.html', 'highlights.html', 'paper-library.html', 'paper-queue.html', 'paper-save.html'
+	'settings.html', 'paper-library.html', 'paper-queue.html', 'paper-save.html'
 ]);
 for (const locale of await readdir(new URL('src/_locales/', root), { withFileTypes: true })) {
 	if (locale.isDirectory() && /^[a-z]{2}(?:_[A-Z]{2})?$/.test(locale.name)) {

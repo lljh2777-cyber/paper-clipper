@@ -24,6 +24,7 @@ No daily-profile access, cookie extraction, PDF/OCR or dedicated-browser fallbac
       --papers-dir <dir>  Relative Vault paper directory
       --archive-layout <mode>  Archive structure: vault (default) or folder
       --download-assets   Opt into image requests without browser credentials
+      --image-quality <mode>  standard, hd, or hd-original (default) with --download-assets
       --min-words <n>     Existing quality threshold (default: 1000)
       --require-section <heading>  Repeatable
   -t, --template <path>   Existing full-content template
@@ -44,6 +45,7 @@ export function parseOptions(args) {
 		'output-dir': { type: 'string', short: 'o' }, port: { type: 'string', default: '43127' },
 		vault: { type: 'string' }, 'papers-dir': { type: 'string' }, 'archive-layout': { type: 'string' }, template: { type: 'string', short: 't' },
 		'download-assets': { type: 'boolean', default: false }, 'min-words': { type: 'string', default: '1000' },
+		'image-quality': { type: 'string' },
 		'require-section': { type: 'string', multiple: true, default: [] }, timeout: { type: 'string', default: '60000' },
 		'exit-when-done': { type: 'boolean', default: false }, 'continue-on-block': { type: 'boolean', default: false },
 		help: { type: 'boolean', short: 'h' },
@@ -60,7 +62,7 @@ export function parseOptions(args) {
 	const port = Number(values.port);
 	if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Port must be 1024-65535.');
 	const forward = ['--output-dir', outputDir];
-	for (const name of ['vault', 'papers-dir', 'archive-layout', 'template', 'download-assets', 'min-words', 'require-section', 'timeout']) {
+	for (const name of ['vault', 'papers-dir', 'archive-layout', 'template', 'download-assets', 'image-quality', 'min-words', 'require-section', 'timeout']) {
 		const value = values[name];
 		if (value === true) forward.push(`--${name}`);
 		else if (Array.isArray(value)) for (const item of value) forward.push(`--${name}`, item);

@@ -1,5 +1,4 @@
-import { fromMarkdown } from 'mdast-util-from-markdown';
-import type { RootContent } from 'mdast';
+import { indexMarkdown } from './markdown-images.mjs';
 import { collectImageSources } from './image-sources.mjs';
 
 function absolute(value: string | null, source: string): string {
@@ -13,16 +12,7 @@ function absolute(value: string | null, source: string): string {
 }
 
 function markdownImages(markdown: string, source: string): Set<string> {
-	const nodes: RootContent[] = [];
-	const walk = (node: RootContent) => {
-		nodes.push(node);
-		if ('children' in node) node.children.forEach(child => walk(child as RootContent));
-	};
-	fromMarkdown(markdown.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '')).children.forEach(walk);
-	const definitions = new Map<string, string>();
-	for (const node of nodes) if (node.type === 'definition' && !definitions.has(node.identifier)) definitions.set(node.identifier, node.url);
-	return new Set(nodes.flatMap(node => node.type === 'image' ? [absolute(node.url, source)] :
-		node.type === 'imageReference' ? [absolute(definitions.get(node.identifier) ?? '', source)] : []).filter(Boolean));
+	return new Set(indexMarkdown(markdown).images.map(image => absolute(image.url, source)).filter(Boolean));
 }
 
 function declaredImages(figure: Element, source: string): Set<string> {
@@ -72,7 +62,9 @@ export function collectFigureLinks(document: Document, source: string, markdown:
 		if (figure.querySelectorAll('img').length > 1) continue;
 		const declared = declaredImages(figure, source);
 		for (const original of [...declared]) {
-			if (Object.prototype.hasOwnProperty.call(preferredImages, original)) declared.add(preferredImages[original]);
+			const preferred = preferredImages[original];
+			if (typeof preferred === 'string') declared.add(preferred);
+			else if (preferred?.large) declared.add(preferred.large);
 		}
 		const extended = nature ? figure.querySelector('h3 a[data-supp-info-image]') : null;
 		if (extended) declared.add(absolute(extended.getAttribute('data-supp-info-image'), source));

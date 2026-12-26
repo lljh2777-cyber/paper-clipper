@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { clipPaper, parseOptions as parsePaperOptions } from './clip-paper.mjs';
+import { parseImageQuality } from './paper-assets.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const maxHtmlBytes = 30 * 1024 * 1024;
@@ -19,6 +20,7 @@ Directory scans are not recursive.
       --timeout <ms>         Timeout per conversion (default: 60000)
       --overwrite            Replace existing Markdown only after checks pass
       --download-assets      Download image attachments without browser credentials
+      --image-quality <mode>  standard, hd, or hd-original (default) with --download-assets
   -h, --help                 Show this help
 
 Requires each HTML's companion <file.html>.json from the Clipper export button.
@@ -43,6 +45,7 @@ export function parseOptions(args) {
 		timeout: { type: 'string', default: '60000' },
 		overwrite: { type: 'boolean', default: false },
 		'download-assets': { type: 'boolean', default: false },
+		'image-quality': { type: 'string' },
 		help: { type: 'boolean', short: 'h' },
 	} });
 	if (values.help) return { help: true };
@@ -59,6 +62,7 @@ export function parseOptions(args) {
 		timeout: positiveInteger(values.timeout, '--timeout', 2147483647),
 		requiredSections,
 		overwrite: values.overwrite, downloadAssets: values['download-assets'],
+		imageQuality: parseImageQuality(values),
 	};
 }
 
@@ -151,7 +155,7 @@ export async function importPapers(options, { log = console.log } = {}) {
 	const report = {
 		schemaVersion: 1, input: options.input, outputDir: options.outputDir,
 		startedAt: new Date().toISOString(), status: 'running', discovered: inputs.length,
-		options: { overwrite: options.overwrite, downloadAssets: Boolean(options.downloadAssets), minWords: options.minWords, requiredSections: options.requiredSections, timeout: options.timeout, template: options.template ?? 'minimal' },
+		options: { overwrite: options.overwrite, downloadAssets: Boolean(options.downloadAssets), imageQuality: options.imageQuality, minWords: options.minWords, requiredSections: options.requiredSections, timeout: options.timeout, template: options.template ?? 'minimal' },
 		counts: { success: 0, incomplete: 0, failed: 0, skipped: 0 }, items: [],
 	};
 	const persist = () => writeFile(reportPath, JSON.stringify(report, null, 2) + '\n', 'utf8');
@@ -179,6 +183,7 @@ export async function importPapers(options, { log = console.log } = {}) {
 				if (options.template) args.push('--template', options.template);
 				if (options.overwrite) args.push('--overwrite');
 				if (options.downloadAssets) args.push('--download-assets');
+				if (options.imageQuality) args.push('--image-quality', options.imageQuality);
 				const config = { ...parsePaperOptions(args), timeout: options.timeout, capturedAt: pair.metadata.capturedAt, expectedDoi: options.expectedDoi };
 				const result = await clipPaper(config);
 				item.status = result.exitCode === 0 ? 'success' : result.exitCode === 2 ? 'incomplete' : 'failed';
@@ -186,6 +191,7 @@ export async function importPapers(options, { log = console.log } = {}) {
 				item.paperReport = path.join(result.report.artifactDirectory, 'report.json');
 				item.artifactDirectory = result.report.artifactDirectory;
 				if (result.report.assets) item.assets = result.report.assets;
+				if (result.report.integrity) Object.assign(item, { integrity: result.report.integrity, integrityPath: result.report.integrityPath });
 				const attempt = result.report.attempts[0];
 				if (attempt?.quality) item.quality = attempt.quality;
 				if (attempt?.normalizations) item.normalizations = attempt.normalizations;

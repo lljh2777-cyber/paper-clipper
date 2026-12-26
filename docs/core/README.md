@@ -28,7 +28,8 @@ npx playwright install chromium
 
 ## Use
 
-With the separately installed modified extension, the primary interactive route
+The Codex Skill uses the [built-in browser](docs/in-app-browser.md) by default
+and downloads article images. With the separately installed extension, the queue command
 is `npm run paper:browser -- "DOI" --download-assets`. Pair once and keep the
 browser open; the extension's Paper queue page may close. See [usual-browser queue](docs/browser-queue.md).
 The commands below remain available for explicit standalone acquisition.

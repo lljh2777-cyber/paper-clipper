@@ -2,6 +2,7 @@ import { parseHTML } from 'linkedom';
 import { canonicalUrl, normalizeDoi } from './paper-metadata.mjs';
 
 const searchLimit = 20;
+const workTypes = ['journal-article', 'posted-content'];
 const maxResponseBytes = 2 * 1024 * 1024;
 const plain = value => typeof value === 'string' ? parseHTML(`<html><body>${value}</body></html>`).document.body.textContent.replace(/\s+/g, ' ').trim() : '';
 export const normalizeTitle = value => plain(value).normalize('NFKC').toLowerCase()
@@ -27,10 +28,10 @@ export function classifyQuery(value) {
 }
 
 function candidate(item) {
-	if (item?.type !== 'journal-article' || !Array.isArray(item.title) || !plain(item.title[0])) throw new Error('Incomplete journal-article metadata.');
+	if (!workTypes.includes(item?.type) || !Array.isArray(item.title) || !plain(item.title[0])) throw new Error('Incomplete article or preprint metadata.');
 	const doi = normalizeDoi(item.DOI);
 	if (!doi) throw new Error('Missing DOI.');
-	const year = (item.published?.['date-parts'] ?? item.issued?.['date-parts'])?.[0]?.[0];
+	const year = (item.published?.['date-parts'] ?? item.issued?.['date-parts'] ?? item.posted?.['date-parts'])?.[0]?.[0];
 	return { doi, title: plain(item.title[0]), url: doiUrl(doi), type: item.type,
 		authors: (Array.isArray(item.author) ? item.author : []).map(author => plain(author.name || [author.given, author.family].filter(Boolean).join(' '))).filter(Boolean),
 		journal: plain(item['container-title']?.[0]) || null, year: Number.isInteger(year) ? year : null };
@@ -39,9 +40,9 @@ function candidate(item) {
 async function search(query, { fetchImpl, timeout, mailto }) {
 	const url = new URL('https://api.crossref.org/works');
 	url.searchParams.set('query.title', query);
-	url.searchParams.set('filter', 'type:journal-article');
+	url.searchParams.set('filter', workTypes.map(type => `type:${type}`).join(','));
 	url.searchParams.set('rows', String(searchLimit));
-	url.searchParams.set('select', 'DOI,title,author,published,issued,container-title,type');
+	url.searchParams.set('select', 'DOI,title,author,published,issued,posted,container-title,type');
 	if (mailto) url.searchParams.set('mailto', mailto);
 	const response = await fetchImpl(url, { signal: AbortSignal.timeout(timeout), redirect: 'error',
 		headers: { Accept: 'application/json', 'User-Agent': 'PaperClipper/0.1 (local title resolver)' } });

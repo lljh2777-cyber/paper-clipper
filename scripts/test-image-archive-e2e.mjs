@@ -65,6 +65,11 @@ try {
 	popup.on('pageerror', error => errors.push(error.message));
 	await popup.locator('#note-content-field').waitFor({ state: 'visible' });
 	await popup.locator('#save-image-archive').waitFor({ state: 'attached' });
+	const quality = popup.locator('#paper-image-quality');
+	assert.equal(await quality.inputValue(), 'hd-original');
+	await quality.selectOption('standard');
+	assert.equal(await quality.inputValue(), 'standard');
+	await quality.selectOption('hd-original');
 	await popup.waitForFunction(() => document.querySelector('#note-content-field')?.value.includes('Synthetic paper body.'));
 	assert.match(await popup.locator('#note-content-field').inputValue(), /Synthetic captured caption/);
 	// Changing the live source after extraction must not change the report's baseline.
@@ -141,6 +146,7 @@ try {
 		assert.match(strFromU8(archive[Object.keys(archive).find(name => name.endsWith('/paper.md'))]), /\[1b\]\(<images\/image-1\.png>\)/);
 		const image = archive[Object.keys(archive).find(name => name.endsWith('/images/image-1.png'))];
 		const report = JSON.parse(strFromU8(archive[Object.keys(archive).find(name => name.endsWith('/image-report.json'))]));
+		assert.equal(report.quality, 'hd-original');
 		assert.equal(report.items[0].selection, fallback ? 'original-fallback' : 'preferred');
 		assert.deepEqual(Buffer.from(image), fallback ? png : largePng);
 		if (!fallback) {
@@ -233,8 +239,8 @@ try {
 	assert.equal(natureChecks.preservation, 'passed-within-scope');
 	assert.equal(natureChecks.stages.output.captions.matched, 1);
 	assert.equal(natureChecks.images.downloaded, 2);
-	assert.match(natureMd, /\[6b\]\(<images\/image-1.png>\)/);
-	assert.match(natureMd, /\[1a\]\(<images\/image-2.png>\)/);
+	assert.match(natureMd, /\[6b\]\(<images\/Fig-6.png>\)/);
+	assert.match(natureMd, /\[1a\]\(<images\/Extended-Fig-1.png>\)/);
 	assert.match(natureMd, /7, \*GAMMA\* \*n\* = 9/);
 	const natureDirectory = path.join(directory, 'nature-offline');
 	for (const [name, bytes] of Object.entries(natureZip)) {
@@ -254,7 +260,7 @@ try {
 	assert.doesNotMatch(await natureOffline.locator('body').innerText(), /\*/);
 	await natureOffline.locator('p').filter({ hasText: 'Measured ALPHA' }).scrollIntoViewIfNeeded();
 	await natureOffline.screenshot({ path: path.join(directory, 'nature-offline-caption.png') });
-	for (const [label, file] of [['6b', 'image-1.png'], ['1a', 'image-2.png']]) {
+	for (const [label, file] of [['6b', 'Fig-6.png'], ['1a', 'Extended-Fig-1.png']]) {
 		await natureOffline.getByRole('link', { name: label, exact: true }).click();
 		await natureOffline.waitForURL(pathToFileURL(path.join(natureDirectory, natureRoot, 'images', file)).href);
 		await natureOffline.waitForFunction(() => document.images[0]?.naturalWidth > 0);

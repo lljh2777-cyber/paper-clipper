@@ -4,6 +4,7 @@ import path from 'node:path';
 import { before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { archivePapers, parseOptions, splitFrontmatter } from './archive-papers.mjs';
+import { imageRecord, createIntegrity } from '../src/utils/paper-integrity.mjs';
 import { canonicalUrl, normalizeDoi, paperMetadata } from './paper-metadata.mjs';
 import { container, token } from './fixtures/mathjax.mjs';
 
@@ -273,6 +274,50 @@ test('different DOI papers with the same title remain separate and a repeated ba
 	assert.deepEqual(result.report.counts, { planned: 2, archived: 0, duplicate: 1, failed: 0 });
 	assert.notEqual(result.report.items.find(item => item.input === first.input).output, result.report.items.find(item => item.input === second.input).output);
 	await assert.rejects(stat(first.vault), { code: 'ENOENT' });
+});
+
+const tiffFixture = Buffer.from('SUkqAAgAAAAJAAABAwABAAAAAQAAAAEBAwABAAAAAQAAAAIBAwABAAAACAAAAAMBAwABAAAAAQAAAAYBAwABAAAAAQAAABEBBAABAAAAegAAABUBAwABAAAAAQAAABYBBAABAAAAAQAAABcBBAABAAAAAQAAAAAAAAAA', 'base64');
+
+test('folder archive includes a TIFF recovered since clipping and binds the refreshed inventory to the localized note', async () => {
+	const f = await fixture('restored-tiff');
+	const source = f.report.attempts[0].contentUrl;
+	f.report.assets.items[0].original = { status: 'failed' };
+	f.report.integrity = await createIntegrity(source, 'hd-original', {}, f.markdown, [
+		await imageRecord(source, 'images/image.png', undefined, png),
+		await imageRecord(source, 'images/image.tif'),
+	]);
+	await writeFile(f.input + '.report.json', JSON.stringify(f.report));
+	await writeFile(path.join(f.inputDir, 'images/image.tif'), tiffFixture, { flag: 'wx' });
+	const saved = await archivePapers(f.options(['--archive-layout', 'folder']));
+	assert.equal(saved.exitCode, 0);
+	const dir = path.dirname(saved.report.items[0].output);
+	const checks = JSON.parse(await readFile(path.join(dir, 'checks.json'), 'utf8'));
+	const translation = JSON.parse(await readFile(path.join(dir, 'translation.json'), 'utf8'));
+	assert.equal(checks.integrity.markdownSha256, translation.sourceVersion.value);
+	assert.equal(checks.integrity.metrics.originals.matched, 1);
+	assert.match(checks.integrity.files[1].sha256, /^[a-f0-9]{64}$/);
+	assert.deepEqual(await readFile(path.join(dir, 'images/image.tif')), tiffFixture);
+	assert.match(await readFile(path.join(dir, 'integrity.html'), 'utf8'), /image\.tif/);
+});
+
+test('Vault retains the matching TIFF alongside its embedded image and rejects an unrelated path', async () => {
+	const f = await fixture('original-figure');
+	const bytes = tiffFixture;
+	const file = path.join(f.inputDir, 'images/image.tif');
+	await writeFile(file, bytes);
+	const original = { status: 'downloaded', file, relativePath: 'images/image.tif', bytes: bytes.length, contentType: 'image/tiff' };
+	f.report.assets.items[0].original = { ...original, relativePath: 'images/other.tif' };
+	await writeFile(f.input + '.report.json', JSON.stringify(f.report));
+	const invalid = await archivePapers(f.options(['--dry-run']));
+	assert.equal(invalid.exitCode, 1);
+	assert.match(invalid.report.items[0].error, /TIFF companion path/);
+	f.report.assets.items[0].original = original;
+	await writeFile(f.input + '.report.json', JSON.stringify(f.report));
+	const result = await archivePapers(f.options());
+	assert.equal(result.exitCode, 0);
+	const item = result.report.items[0];
+	assert.equal(item.attachments, 2);
+	assert.deepEqual(await readFile(path.join(path.dirname(item.output), original.relativePath)), bytes);
 });
 
 test('incomplete reports, modified Markdown, remote/partial/missing images are not archived', async () => {

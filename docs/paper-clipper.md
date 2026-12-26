@@ -10,6 +10,26 @@ requested Markdown file. It runs from this repository, not the published npm
 package. Defuddle is unchanged. The extension can also export current-tab HTML
 for the same offline conversion route; see [Extension HTML export](html-export.md).
 
+## Shared processing
+
+The Chrome extension and the CLI use the same article preparation and
+Markdown conversion code. The [Paper Clipper Skill](in-app-browser.md)
+hands the rendered article to the local CLI. A fix to a publisher rule belongs
+in the shared code under `src/utils`.
+
+- `publisher-rules.mjs`, `plos-citations.mjs` and `publisher-figures.ts` handle
+  math, citations and figures. Checks and image discovery use the original DOM.
+- `paper-identity.mjs` handles DOI fields, canonical URLs and archive names.
+- `markdown-images.mjs` indexes image positions and rewrites saved links.
+  `image-sources.mjs` and `image-policy.mjs` select the resolution, group
+  repeated images, choose names and verify file formats.
+- `paper-integrity.mjs` checks the content and saved files for both routes.
+
+The extension handles browser permissions, retry sessions and folder or ZIP
+writes. The CLI handles network address checks and local file writes. Both
+keep their existing output layouts. Rebuild both the CLI and the extension
+when changing shared conversion code.
+
 ## Setup
 
 Use the Node.js version supported by the repository dependencies (verified with
@@ -260,8 +280,9 @@ MathJax loader script. Original HTML is retained as captured; a separate
 input. Code blocks, already-rendered math, and ordinary unlabelled text are not
 changed. Custom templates use this prepared input too.
 
-Known PLOS/Frontiers reference links are also preserved in the prepared input,
-and Frontiers figure lightbox buttons are unwrapped so captions survive cleanup.
+PLOS citations matching numbered references are passed intact to the shared
+footnote converter. Unmatched PLOS links and Frontiers references use publisher
+URLs. Frontiers figure lightbox buttons are unwrapped so captions survive cleanup.
 Their counts are recorded as `normalizations.publisherLinks` and
 `normalizations.publisherFigures`. Frontiers equation links with missing target
 elements fail with `unrendered-equations`; automatic mode then tries a browser.

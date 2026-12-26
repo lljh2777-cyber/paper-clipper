@@ -1,9 +1,11 @@
 import { ImageArchiveError, prepareImageFiles, type ImageDownloadSession } from './image-archive';
+import type { ImageQuality, ImageSources } from './image-sources.mjs';
 import { exists, writeFile } from './paper-file-writer';
 import { publicationDay } from './publication-date';
 import type { ManualExportCheckContext } from './manual-export-report';
 import type { PaperAttachment } from './paper-attachments';
 import { normalizeDoi, paperFolderName, paperTranslationMetadata, type PaperIdentity } from './paper-bundle';
+import { isDoiField } from './paper-identity.mjs';
 export { paperFolderName, type PaperIdentity } from './paper-bundle';
 
 export interface WritableDirectory extends FileSystemDirectoryHandle {
@@ -61,11 +63,11 @@ export async function authorizePaperDirectory(handle?: WritableDirectory): Promi
 	return handle;
 }
 
-export interface PaperDirectoryInput { markdown: string; title: string; source: string; identity: PaperIdentity; imageSources?: Record<string, string>; checkContext?: ManualExportCheckContext; figureLinks?: Record<string, string>; attachments?: PaperAttachment[]; bibtex?: string }
+export interface PaperDirectoryInput { markdown: string; title: string; source: string; identity: PaperIdentity; imageSources?: ImageSources; imageQuality?: ImageQuality; checkContext?: ManualExportCheckContext; figureLinks?: Record<string, string>; attachments?: PaperAttachment[]; bibtex?: string }
 
 export function paperIdentity(meta: { name?: string | null; property?: string | null; content: string | null }[],
 	properties: { name: string; value: unknown }[], source: string, published?: string): PaperIdentity {
-	const candidates = meta.filter(tag => ['citation_doi', 'dc.identifier', 'dc.identifier.doi', 'prism.doi'].includes((tag.name ?? tag.property ?? '').toLowerCase())).map(tag => tag.content);
+	const candidates = meta.filter(tag => isDoiField(tag.name || tag.property || '', tag.content)).map(tag => tag.content);
 	candidates.push(...properties.filter(property => property.name.toLowerCase() === 'doi').map(property => typeof property.value === 'string' ? property.value : null));
 	try {
 		const url = new URL(source);
@@ -116,7 +118,7 @@ export async function savePaperDirectory(parent: WritableDirectory, input: Paper
 	if (duplicates.length && !options.newVersion) throw new PaperDirectoryError('duplicate', duplicates.join('\n'));
 	if (await exists(parent, folder)) throw new PaperDirectoryError('exists', folder);
 	// Images and selected attachments must succeed before creating any output.
-	const prepared = await prepareImageFiles(input.markdown, input.source, progress, input.imageSources, input.checkContext, input.figureLinks, input.attachments, input.bibtex, options.imageDownloads);
+	const prepared = await prepareImageFiles(input.markdown, input.source, progress, input.imageSources, input.checkContext, input.figureLinks, input.attachments, input.bibtex, options.imageDownloads, input.imageQuality);
 	const baseMetadata = await paperTranslationMetadata({ ...input, identity: { ...input.identity, doi } }, prepared, id);
 	return navigator.locks.request('paper-clipper-directory-write', async () => {
 		const previousArchives = await matchingArchives(parent, doi);

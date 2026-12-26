@@ -1,0 +1,101 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { parseHTML } from 'linkedom';
+import { checkPaper, integrityHtml } from './check-paper.mjs';
+import { checkIntegrity, createIntegrity, imageRecord, inspectContent } from '../src/utils/paper-integrity.mjs';
+import { localizeImages } from './paper-assets.mjs';
+
+const doi = '10.1371/journal.pone.1234567';
+const source = 'https://journals.plos.org/plosone/article?id=' + doi;
+const image = size => source.split('?')[0] + '/figure/image?' + (size === 'inline' ? '' : 'download&') + 'size=' + size + '&id=' + doi + '.g001';
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aDXsAAAAASUVORK5CYII=', 'base64');
+const note = '## Results\n\n![Fig 1](<images/Fig-1.png>)\n\n![Repeat](<images/Fig-1.png>)';
+const file = 'images/Fig-1.png';
+const create = async () => {
+	const root = path.resolve('output/browser-fetch/tests');
+	await mkdir(root, { recursive: true });
+	return mkdtemp(path.join(root, 'integrity-'));
+};
+const put = (file, value) => writeFile(file, value, { flag: 'wx' });
+async function bundle(contents) {
+	const dir = await create();
+	const manifest = await createIntegrity(source, 'hd', { sections: { state: 'pass', matched: 1, expected: 1 } }, note,
+		[await imageRecord(source, file, image('large'), png, { displaySize: 'large' })]);
+	await put(path.join(dir, 'paper.md'), contents ?? note);
+	await put(path.join(dir, 'checks.json'), JSON.stringify({ integrity: manifest }));
+	return { dir, manifest };
+}
+
+test('source checks count repeated citation targets and reference text, excluding code and figure labels', () => {
+	const doc = parseHTML('<html><head><meta name="citation_doi" content="' + doi + '"></head><body>' +
+		'<div class="toc-section"><h2>Results</h2><a class="ref-tip" href="#ref">1</a><a class="ref-tip" href="#ref">1</a></div>' +
+		'<a class="ref-tip" href="#section">[3]</a><code><a class="ref-tip" href="#ref">1</a></code>' +
+		'<div class="figure" data-doi="' + doi + '.g001"><div class="figcaption">Fig 1. Description.</div><p>More detail.</p></div>' +
+		'<ol class="references"><li id="ref1"><a class="link-target" id="ref"></a>First paper</li></ol></body></html>').document;
+	const md = '## Results\n\nSee [^1] and [^1].\n\n**[Fig 1.](https://doi.org/' + doi + '.g001)** Description.\n\nMore detail.\n\n[^1]: First paper\n\n~~~\n[^4]\n~~~';
+	const result = inspectContent(doc, source, md);
+	assert.ok(Object.values(result).every(m => m.state === 'pass'));
+	assert.equal(result.captions.matched, 2);
+	const bad = inspectContent(doc, source + '9', md.replace('and [^1]', 'and [^2]').replace('First', 'Second').replace('More detail.', ''));
+	assert.equal(bad.citations.matched, 1);
+	for (const key of ['references', 'citations', 'captions', 'doi']) assert.equal(bad[key].state, 'attention');
+	assert.equal(inspectContent(parseHTML('<html></html>').document, source, md).sections.state, 'unchecked');
+});
+
+test('checks a raw conversion and re-downloads a missing file using the selected public URL, never the final redirect', async () => {
+	const dir = await create(), output = path.join(dir, 'paper.md');
+	const localized = await localizeImages('![Fig 1](' + image('inline') + ')', { output, url: source, imageQuality: 'hd',
+		imageSources: { [image('inline')]: { large: image('large') } } }, {
+		download: async () => ({ bytes: png, contentType: 'image/png', finalUrl: 'https://example.org/asset?token=secret' }),
+	});
+	const manifest = await createIntegrity(source, 'hd', {}, localized.markdown, localized.records);
+	assert.equal(JSON.stringify(manifest).includes('secret'), false);
+	assert.equal(integrityHtml(manifest).includes('https://'), false);
+	const copy = await create();
+	await put(path.join(copy, 'paper.md'), localized.markdown);
+	await put(path.join(copy, 'paper.md.report.json'), JSON.stringify({ integrity: manifest }));
+	const missing = await checkPaper(path.join(copy, 'paper.md'));
+	assert.equal(missing.repairable.length, 1);
+	let calls = 0;
+	const download = async url => { calls++; assert.equal(url, image('large')); return { bytes: png }; };
+	const result = await checkPaper(path.join(copy, 'paper.md'), { repair: true, download });
+	assert.equal(result.status, 'pass');
+	assert.equal(result.widthMin, 1);
+	assert.deepEqual(result.restored, missing.missing);
+	assert.equal((await checkPaper(path.join(copy, 'paper.md'), { repair: true, download })).restored.length, 0);
+	assert.equal(calls, 1);
+});
+
+test('does not replace files, trust changed downloads, or reuse saved content results after editing', async () => {
+	const { dir } = await bundle(note + '\n\nPersonal notes');
+	const options = { repair: true, download: async () => ({ bytes: Buffer.alloc(png.length) }) };
+	const failed = await checkPaper(dir, options);
+	assert.deepEqual(failed.failed, [file]);
+	assert.equal(failed.changed, true);
+	assert.equal(failed.metrics.sections, undefined);
+	assert.equal(failed.metrics.localLinks.expected, 2);
+	await mkdir(path.join(dir, 'images'));
+	await put(path.join(dir, file), 'keep me');
+	const result = await checkPaper(dir, { repair: true, download: () => assert.fail('Unexpected download') });
+	assert.deepEqual(result.conflicts, [file]);
+	assert.deepEqual(result.repairable, []);
+	assert.equal(await readFile(path.join(dir, file), 'utf8'), 'keep me');
+	assert.equal(await readFile(path.join(dir, 'paper.md'), 'utf8'), note + '\n\nPersonal notes');
+});
+
+test('rejects path changes, wrong figure, unsafe, unreferenced and signed sources before network access', async () => {
+	const { manifest } = await bundle();
+	const io = { read: async () => null, fetch: () => assert.fail(), create: () => assert.fail() };
+	for (const url of [image('large') + '&token=secret', image('large').replace('g001', 'g002'), image('original'),
+		'https://127.0.0.1/image.png', 'https://user:pass@journals.plos.org/a']) {
+		const report = await checkIntegrity({ ...manifest, files: [{ ...manifest.files[0], url }] }, note, io, true);
+		assert.deepEqual(report.repairable, []);
+		assert.deepEqual(report.failed, undefined);
+	}
+	assert.deepEqual((await checkIntegrity(manifest, 'Text only', io, true)).repairable, []);
+	for (const path of ['../outside.png', 'images/../Fig-1.png', 'images/%2Fescape', 'images/CON.png', 'C:/Fig-1.png', '%2F.assets-123456/Fig-1.png']) {
+		await assert.rejects(checkIntegrity({ ...manifest, files: [{ ...manifest.files[0], path }] }, note, io, true));
+	}
+});

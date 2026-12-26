@@ -1,5 +1,5 @@
 import { createTemplateEditor, destroyTemplateEditors, setTemplateEditorValue } from '../utils/template-editor';
-import { Template, Property } from '../types/types';
+import { PROPERTY_TYPES, Template, Property } from '../types/types';
 import { deleteTemplate, templates, editingTemplateIndex, saveTemplateSettings, setEditingTemplateIndex, loadTemplates } from './template-manager';
 import { initializeIcons, getPropertyTypeIcon } from '../icons/icons';
 import { escapeValue, unescapeValue } from '../utils/string-utils';
@@ -156,6 +156,7 @@ export function showTemplateEditor(template: Template | null): void {
 	validationTimers.clear();
 	const form = document.getElementById('template-settings-form');
 	if (form) destroyTemplateEditors(form);
+	form?.querySelectorAll<HTMLDetailsElement>('.paper-template-options').forEach(group => { group.open = false; });
 	let editingTemplate: Template;
 
 	if (!template) {
@@ -220,13 +221,13 @@ export function showTemplateEditor(template: Template | null): void {
 	updateBehaviorFields();
 
 	if (behaviorSelect) {
-		behaviorSelect.addEventListener('change', updateBehaviorFields);
+		behaviorSelect.onchange = updateBehaviorFields;
 	}
 
 	refreshPropertyNameSuggestions();
 
 	if (editingTemplate && Array.isArray(editingTemplate.properties)) {
-		editingTemplate.properties.forEach(property => addPropertyToEditor(property.name, property.value, property.id));
+		editingTemplate.properties.forEach(property => addPropertyToEditor(property.name, property.value, property.id, property.type));
 	}
 
 	const triggersTextarea = document.getElementById('url-patterns') as HTMLTextAreaElement;
@@ -245,12 +246,12 @@ export function showTemplateEditor(template: Template | null): void {
 	resetUnsavedChanges();
 
 	if (templateName) {
-		templateName.addEventListener('input', () => {
+		templateName.oninput = () => {
 			if (editingTemplateIndex !== -1 && templates[editingTemplateIndex]) {
 				templates[editingTemplateIndex].name = templateName.value;
 				updateTemplateList();
 			}
-		});
+		};
 	}
 
 	const vaultSelect = document.getElementById('template-vault') as HTMLSelectElement;
@@ -267,6 +268,10 @@ export function showTemplateEditor(template: Template | null): void {
 			option.textContent = vault;
 			vaultSelect.appendChild(option);
 		});
+		// Preserve a vault from an imported template even if it is absent locally.
+		if (editingTemplate.vault && !generalSettings.vaults.includes(editingTemplate.vault)) {
+			vaultSelect.add(new Option(editingTemplate.vault, editingTemplate.vault));
+		}
 		vaultSelect.value = editingTemplate.vault || '';
 	}
 
@@ -308,7 +313,7 @@ function updateBehaviorFields(): void {
 	}
 }
 
-export function addPropertyToEditor(name: string = '', value: string = '', id: string | null = null): HTMLElement {
+export function addPropertyToEditor(name: string = '', value: string = '', id: string | null = null, savedType?: string): HTMLElement {
 	const templateProperties = document.getElementById('template-properties');
 	if (!templateProperties) {
 		console.error('Template properties container not found');
@@ -328,7 +333,7 @@ export function addPropertyToEditor(name: string = '', value: string = '', id: s
 
 	const propertySelectDiv = createElementWithClass('div', 'property-select');
 	const propertySelectedDiv = createElementWithClass('div', 'property-selected');
-	const propertyType = generalSettings.propertyTypes.find(p => p.name === name)?.type || 'text';
+	const propertyType = generalSettings.propertyTypes.find(p => p.name === name)?.type || savedType || 'text';
 	propertySelectedDiv.dataset.value = propertyType;
 	propertySelectedDiv.appendChild(createElementWithHTML('i', '', { 'data-lucide': getPropertyTypeIcon(propertyType) }));
 	propertySelectDiv.appendChild(propertySelectedDiv);
@@ -336,7 +341,7 @@ export function addPropertyToEditor(name: string = '', value: string = '', id: s
 	const select = document.createElement('select');
 	select.className = 'property-type';
 	select.id = `${propertyId}-type`;
-	['text', 'multitext', 'number', 'checkbox', 'date', 'datetime'].forEach(optionValue => {
+	PROPERTY_TYPES.forEach(optionValue => {
 		const option = document.createElement('option');
 		option.value = optionValue;
 		const messageKey = `propertyType${optionValue.charAt(0).toUpperCase() + optionValue.slice(1)}`;
@@ -385,6 +390,7 @@ export function addPropertyToEditor(name: string = '', value: string = '', id: s
 	removeBtn.appendChild(createElementWithHTML('i', '', { 'data-lucide': 'trash-2' }));
 	propertyRow.appendChild(removeBtn);
 	propertyDiv.appendChild(propertyRow);
+	templateProperties.appendChild(propertyDiv);
 
 	// Add validation for property value (will appear after the row, inside propertyDiv)
 	addValidationListener(valueInput, false, propertyDiv);
@@ -393,7 +399,6 @@ export function addPropertyToEditor(name: string = '', value: string = '', id: s
 		validateTemplateField(valueInput, false, propertyDiv);
 	}
 
-	templateProperties.appendChild(propertyDiv);
 	createTemplateEditor(valueInput);
 
 	propertyDiv.addEventListener('mousedown', (event) => {
@@ -768,6 +773,10 @@ function validateTemplateField(field: HTMLInputElement | HTMLTextAreaElement, sh
 	}
 
 	validationEl.style.display = 'flex';
+	if (hasErrors) {
+		const group = field.closest<HTMLDetailsElement>('.paper-template-options');
+		if (group) group.open = true;
+	}
 	updateErrorSummary();
 }
 

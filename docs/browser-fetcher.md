@@ -133,7 +133,7 @@ The real Novae capture in the new profile still has no full-text authorization:
 
 | Source | Markdown body words | Access result |
 | --- | ---: | --- |
-| Existing `test-paper2.md` | 2,311 | Subscription preview |
+| `scripts/fixtures/local/test-paper2.md` | 2,311 | Subscription preview |
 | Browser Fetcher + CLI | 2,302 | Subscription preview |
 | Manual extension reference | 12,619 | Main, Results, Discussion, Methods present |
 

@@ -1,6 +1,7 @@
 import browser from './browser-polyfill';
 import { Settings, PropertyType, HistoryEntry, Rating } from '../types/types';
 import { debugLog } from './debug';
+import { defaultImageQuality, isImageQuality } from './image-sources.mjs';
 
 export type { Settings, PropertyType, HistoryEntry, Rating };
 
@@ -42,6 +43,7 @@ export let generalSettings: Settings = {
 	history: [],
 	ratings: [],
 	useDefaultPaperDirectory: true,
+	paperImageQuality: defaultImageQuality,
 	saveBehavior: 'savePaperDirectory'
 };
 
@@ -55,13 +57,14 @@ export function getLocalStorage(key: string): Promise<any> {
 
 interface StorageData {
 	useDefaultPaperDirectory?: boolean;
+	paperImageQuality?: unknown;
 	interpreter_settings?: unknown;
 	general_settings?: {
 		showMoreActionsButton?: boolean;
 		betaFeatures?: boolean;
 		legacyMode?: boolean;
 		silentOpen?: boolean;
-		openBehavior?: boolean | 'popup' | 'embedded';
+		openBehavior?: boolean | Settings['openBehavior'];
 		saveBehavior?: Settings['saveBehavior'] | 'addToObsidian' | 'saveFile' | 'saveChosenDirectory';
 	};
 	vaults?: string[];
@@ -102,6 +105,12 @@ interface StorageData {
 
 const CURRENT_MIGRATION_VERSION = 1;
 
+// Accept both the legacy Boolean preference and named opening modes.
+export function normalizeOpenBehavior(raw: unknown): Settings['openBehavior'] {
+	if (process.env.PAPER_CLIPPER_READING === 'true' && raw === 'reader') return 'reader';
+	return raw === true || raw === 'embedded' ? 'embedded' : 'popup';
+}
+
 export async function loadSettings(): Promise<Settings> {
 	const data = await browser.storage.sync.get(null) as StorageData;
 	if (data.interpreter_settings != null) await browser.storage.sync.remove('interpreter_settings');
@@ -119,6 +128,7 @@ export async function loadSettings(): Promise<Settings> {
 		highlightBehavior: 'highlight-inline',
 		propertyTypes: [],
 		useDefaultPaperDirectory: true,
+		paperImageQuality: defaultImageQuality,
 		saveBehavior: 'savePaperDirectory',
 		readerSettings: {
 			fontSize: 16,
@@ -168,9 +178,7 @@ export async function loadSettings(): Promise<Settings> {
 		betaFeatures: data.general_settings?.betaFeatures ?? defaultSettings.betaFeatures,
 		legacyMode: data.general_settings?.legacyMode ?? defaultSettings.legacyMode,
 		silentOpen: data.general_settings?.silentOpen ?? defaultSettings.silentOpen,
-		openBehavior: typeof data.general_settings?.openBehavior === 'boolean' 
-			? (data.general_settings.openBehavior ? 'embedded' : 'popup') 
-			: (data.general_settings?.openBehavior ?? defaultSettings.openBehavior),
+		openBehavior: normalizeOpenBehavior(data.general_settings?.openBehavior),
 		highlighterEnabled: data.highlighter_settings?.highlighterEnabled ?? defaultSettings.highlighterEnabled,
 		alwaysShowHighlights: data.highlighter_settings?.alwaysShowHighlights ?? defaultSettings.alwaysShowHighlights,
 		highlightBehavior: data.highlighter_settings?.highlightBehavior ?? defaultSettings.highlightBehavior,
@@ -196,6 +204,7 @@ export async function loadSettings(): Promise<Settings> {
 		history: data.history || defaultSettings.history,
 		ratings: data.ratings || defaultSettings.ratings,
 		useDefaultPaperDirectory: data.useDefaultPaperDirectory !== false,
+		paperImageQuality: isImageQuality(data.paperImageQuality) ? data.paperImageQuality : defaultImageQuality,
 		saveBehavior: behavior === 'copyToClipboard' || behavior === 'saveMarkdownWithImageLinks' || behavior === 'saveImageArchive'
 			? behavior : defaultSettings.saveBehavior
 	};
@@ -220,29 +229,15 @@ export async function saveSettings(settings?: Partial<Settings>): Promise<void> 
 			openBehavior: generalSettings.openBehavior,
 			saveBehavior: generalSettings.saveBehavior,
 		},
-		highlighter_settings: {
-			highlighterEnabled: generalSettings.highlighterEnabled,
-			alwaysShowHighlights: generalSettings.alwaysShowHighlights,
-			highlightBehavior: generalSettings.highlightBehavior
-		},
 		property_types: generalSettings.propertyTypes,
-		reader_settings: {
-			fontSize: generalSettings.readerSettings.fontSize,
-			lineHeight: generalSettings.readerSettings.lineHeight,
-			maxWidth: generalSettings.readerSettings.maxWidth,
-			lightTheme: generalSettings.readerSettings.lightTheme,
-			darkTheme: generalSettings.readerSettings.darkTheme,
-			appearance: generalSettings.readerSettings.appearance,
-			fonts: generalSettings.readerSettings.fonts,
-			defaultFont: generalSettings.readerSettings.defaultFont,
-			blendImages: generalSettings.readerSettings.blendImages,
-			colorLinks: generalSettings.readerSettings.colorLinks,
-			followLinks: generalSettings.readerSettings.followLinks,
-			pinPlayer: generalSettings.readerSettings.pinPlayer,
-			autoScroll: generalSettings.readerSettings.autoScroll,
-			highlightActiveLine: generalSettings.readerSettings.highlightActiveLine,
-			customCss: generalSettings.readerSettings.customCss
-		},
+		...(process.env.PAPER_CLIPPER_READING === 'true' ? {
+			highlighter_settings: {
+				highlighterEnabled: generalSettings.highlighterEnabled,
+				alwaysShowHighlights: generalSettings.alwaysShowHighlights,
+				highlightBehavior: generalSettings.highlightBehavior
+			},
+			reader_settings: generalSettings.readerSettings
+		} : {}),
 		stats: generalSettings.stats
 	});
 }

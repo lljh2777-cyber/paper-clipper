@@ -1,5 +1,5 @@
 import { withoutInterpreterSettings } from '../managers/interpreter-settings';
-import { Template } from '../types/types';
+import { PROPERTY_TYPES, Template } from '../types/types';
 import { templates, saveTemplateSettings, editingTemplateIndex, loadTemplates, decodeTemplate, encodeTemplate, checkStoredTemplate } from '../managers/template-manager';
 import { showTemplateEditor, updateTemplateList } from '../managers/template-ui';
 import { sanitizeFileName } from './string-utils';
@@ -78,8 +78,7 @@ async function processImportedTemplate(input: Partial<Template>): Promise<Templa
 	const id = crypto.randomUUID();
 	const importedTemplate = { ...input, id, noteNameFormat: input.noteNameFormat ?? '{{title}}', path: input.path ?? '' };
 	checkStoredTemplate(id, importedTemplate);
-	const validTypes = ['text', 'multitext', 'number', 'checkbox', 'date', 'datetime'];
-	if (importedTemplate.properties.some(prop => prop.type !== undefined && !validTypes.includes(prop.type))) {
+	if (importedTemplate.properties.some(prop => prop.type !== undefined && !PROPERTY_TYPES.includes(prop.type))) {
 		throw new Error('Invalid template property type');
 	}
 	for (const prop of importedTemplate.properties) {

@@ -1,25 +1,14 @@
 import { Marked } from 'marked';
 import { parseHTML } from 'linkedom';
 import { escapeLiteralLessThan } from './paper-markdown.mjs';
+import { springerNatureHost, springerReferenceOrdinals } from '../src/utils/publisher-rules.mjs';
 
 const marked = new Marked({ gfm: true });
-const springerNatureHost = /(^|\.)nature\.com$|^link\.springer\.com$|(^|\.)biomedcentral\.com$/;
 export const sourceSectionsVersion = 'nature-sections-v2';
 const excluded = 'figure, figcaption, table, ul, ol, blockquote, pre, script, style, template, noscript, [hidden], [aria-hidden="true"]';
 const math = 'math, mjx-container, .mathjax-tex, .c-article-equation, [data-tex], [data-latex]';
 const canonical = value => value.replace(/\s+/g, '');
 const citationMarker = id => `{paper-citation:${id}}`;
-
-function springerReferenceOrdinals(document) {
-	const map = new Map();
-	let index = 0;
-	for (const li of document.querySelectorAll('.c-article-references > li')) {
-		index++;
-		const id = li.id || [...li.children].find(child => child.tagName === 'P' && /^ref-CR\d+$/.test(child.id))?.id;
-		if (id) map.set(id, String(index));
-	}
-	return map;
-}
 
 function citationId(link, url, refMap) {
 	const target = new URL(link.getAttribute('href'), url);

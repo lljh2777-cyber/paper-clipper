@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
 	active: 1,
 	activate: (_event: { windowId: number; tabId: number }) => {},
 	extract: vi.fn(),
+	saveSettings: vi.fn(),
 }));
 
 const url = (id: number) => 'https://example.org/paper/' + id;
@@ -20,10 +21,10 @@ vi.mock('../utils/browser-polyfill', () => ({ default: {
 			: {} },
 	tabs: { query: async () => [{ id: state.active }], onUpdated: { addListener: vi.fn() },
 		onActivated: { addListener: (listener: typeof state.activate) => { state.activate = listener; } } },
-	storage: { sync: { set: vi.fn(), onChanged: { addListener: vi.fn() } }, local: { onChanged: { addListener: vi.fn() } } },
+	storage: { sync: { set: state.saveSettings, onChanged: { addListener: vi.fn() } }, local: { onChanged: { addListener: vi.fn() } } },
 } }));
 vi.mock('../utils/storage-utils', () => ({
-	loadSettings: async () => ({ vaults: [], saveBehavior: 'savePaperDirectory' }),
+	loadSettings: async () => ({ vaults: [], saveBehavior: 'savePaperDirectory', paperImageQuality: 'hd' }),
 	incrementStat: vi.fn().mockResolvedValue(undefined), getClipHistory: async () => [
 		{ url: url(3), action: 'directory' }, { url: url(3), action: 'directory' },
 		{ url: url(3), action: 'zip' }, { url: url(1), action: 'copyToClipboard' },
@@ -52,6 +53,18 @@ function paper(id: number) {
 		extractedContent: { title: 'Title ' + id, doi }, fullHtml: '<article>Body ' + id + '</article>',
 		metaTags: [{ name: 'citation_doi', content: doi }], published: '2026' };
 }
+
+it('keeps the popup and side panel save controls in sync', () => {
+	const footer = (name: string) => new DOMParser()
+		.parseFromString(readFileSync('src/' + name + '.html', 'utf8'), 'text/html')
+		.querySelector('.clipper-footer')!;
+	const panel = footer('side-panel');
+	expect(panel.isEqualNode(footer('popup'))).toBe(true);
+	const quality = panel.querySelector<HTMLSelectElement>('#paper-image-quality')!;
+	expect(Array.from(quality.options, option => option.value)).toEqual(['standard', 'hd', 'hd-original']);
+	expect(quality.value).toBe('hd-original');
+	expect(panel.querySelector('#paper-preflight > summary')).not.toBeNull();
+});
 
 it('hands off only the current article after out-of-order extraction and compilation', async () => {
 	history.replaceState(null, '', '/side-panel.html');
@@ -93,14 +106,25 @@ it('hands off only the current article after out-of-order extraction and compila
 
 	expect(field('paper-save-methods').textContent).toBe('savePaperDirectory · paperMethodZip');
 	expect(field('action-buttons').nextElementSibling).toBe(field('paper-save-methods'));
+	const quality = field('paper-image-quality');
+	expect(quality.value).toBe('hd');
+	quality.value = 'hd-original';
+	quality.dispatchEvent(new Event('change'));
+	expect(state.saveSettings).toHaveBeenCalledWith({ paperImageQuality: 'hd-original' });
+	const preview = document.querySelector<HTMLDetailsElement>('#paper-preflight')!;
+	expect(preview.hidden).toBe(false);
+	preview.open = true;
+	await vi.waitFor(() => expect(preview.querySelector('.integrity-metrics')).not.toBeNull());
 	field('note-content-field').value = 'Edited body 3';
+	field('note-content-field').dispatchEvent(new Event('input'));
+	expect(preview.open).toBe(false);
 	let saves = 0;
 	for (const [button, format] of [['clip-btn', 'directory'], ['save-image-archive', 'zip'], ['clip-btn', 'directory']]) {
 		field('use-default-paper-directory').checked = ++saves !== 3;
 		field(button).click();
 		await vi.waitFor(() => expect(openPaperDirectorySave).toHaveBeenLastCalledWith(expect.objectContaining({
 			format, destination: saves === 3 ? 'once' : 'default', title: 'Title 3', source: url(3), markdown: 'Edited body 3',
-			identity: { doi: '10.1234/paper3', published: '2026' },
+			identity: { doi: '10.1234/paper3', published: '2026' }, imageQuality: 'hd-original',
 		}), expect.any(Function)));
 	}
 	for (const useDefault of [true, false]) {

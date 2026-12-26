@@ -8,6 +8,7 @@ export type ManualCheck = {
 };
 export type ManualChecks = Record<'captions' | 'references' | 'extendedImages' | 'math', ManualCheck>;
 export interface ManualExportChecks {
+	integrity?: import('./paper-integrity.mjs').IntegrityReport;
 	schemaVersion: 1;
 	completeness: 'not-assessed';
 	preservation: 'passed-within-scope' | 'attention-required' | 'not-assessed';
@@ -16,7 +17,8 @@ export interface ManualExportChecks {
 	changes: { template: 'changed' | 'unchanged' | 'unknown'; editor: 'changed' | 'unchanged' | 'unknown' };
 	stages: { extraction: ManualChecks; template: ManualChecks; output: ManualChecks };
 	limitations: string[];
-	images?: { status: 'passed'; scope: string; downloaded: number; originalFallbacks: number };
+	images?: { status: 'passed'; quality?: import('./image-sources.mjs').ImageQuality; scope: string; downloaded: number; originalFallbacks: number;
+		originals?: { downloaded: number; failed: number; bytes: number } };
 	attachments?: { selected: number; downloaded: number; scope: string; contentSafety: 'not-assessed' };
 }
 export const manualCheckLimitations = [
@@ -34,8 +36,11 @@ export function unassessedManualExportChecks(): ManualExportChecks {
 export const manualChecksMessageKey = (checks?: ManualExportChecks) => checks?.preservation === 'attention-required' ? 'manualChecksAttention' :
 	checks?.preservation === 'passed-within-scope' ? 'manualChecksScoped' : 'manualChecksUnassessed';
 
-export const markdownSha256 = async (markdown: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(markdown))))
-	.map(byte => byte.toString(16).padStart(2, '0')).join('');
+export { digest as markdownSha256 } from './paper-integrity.mjs';
 
 // Only this compact, content-bound report crosses the save-page handoff.
-export interface ManualExportCheckContext { inputSha256: string; report: ManualExportChecks }
+export interface ManualExportCheckContext {
+	inputSha256: string;
+	report: ManualExportChecks;
+	content?: import('./paper-integrity.mjs').ContentChecks;
+}

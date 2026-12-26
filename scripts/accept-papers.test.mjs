@@ -27,6 +27,28 @@ test('known exclusions and exact reviewed replacements never silently rebaseline
 	assert.equal(compareReference(actual.replace('Body', 'Lost paragraph'), reference, rules).passed, false);
 });
 
+test('Springer reference layout requires the exact source images, labels, download links and surrounding prose', () => {
+	const url = 'https://link.springer.com/article/sample';
+	const host = 'https://media.springernature.com';
+	const sourceHtml = '<figure><picture><source type="image/webp" srcset="//media.springernature.com/g.png"></picture>' +
+		'<figcaption>Fig. 1</figcaption><a href="/article/sample/figures/1">Full size image</a></figure>' +
+		'<h3><a data-test="supp-info-link" data-supp-info-image="' + host + '/e.png">Extended Data Fig. 1 Panel</a></h3>' +
+		'<h3><a data-test="supp-info-link" href="' + host + '/s.pdf">Appendix (download PDF )</a></h3>';
+	const springerLayout = { fullSizeControls: 1, extendedFigures: 1, supplements: 1 };
+	const opts = { sourceHtml, url, springerLayout };
+	const reference = '**Fig. 1**\n\n![Fig. 1](' + host + '/g.png)\n\n[Full size image](' + url + '/figures/1)\n\n' +
+		'Body\n\n### Extended Data Fig. 1 Panel\n\n### Appendix (download PDF )';
+	const actual = '![Fig. 1](' + host + '/g.png)\n\n**Fig. 1**\n\nBody\n\n### Extended Data Fig. 1 Panel\n\n' +
+		'![Extended Data Fig. 1 Panel](' + host + '/e.png)\n\nExtended Data Fig. 1 Panel\n\n**Appendix** ([download PDF](' + host + '/s.pdf))';
+	assert.equal(compareReference(actual, reference).passed, false);
+	assert.equal(compareReference(actual, reference, opts).passed, true);
+	for (const part of ['Body', '**Fig. 1**', '/e.png', '/s.pdf', '![Extended Data Fig. 1 Panel]']) {
+		assert.equal(compareReference(actual.replace(part, ''), reference, opts).passed, false);
+	}
+	assert.throws(() => compareReference(actual, reference, { ...opts, springerLayout: { ...springerLayout, supplements: 2 } }), /count/);
+	assert.throws(() => compareReference(actual, reference + '\n### Appendix (download PDF )', opts), /exactly once/);
+});
+
 test('Markdown parser counts GFM and HTML tables, links, images and dollar math', () => {
 	const metrics = markdownMetrics('## Results\n$x_i$\n\n$$\nx^2\n$$\n\n![Figure](https://example.com/f.png)\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n<table><tr><td colspan="2">Merged</td></tr></table>\n\n[^1]: Source\n');
 	assert.equal(metrics.tables, 2);
@@ -45,6 +67,19 @@ test('source audit detects missing citations, captions, images and altered table
 	assert.ok(auditSource(html, '', 'https://example.com/paper', selectors).every(check => !check.passed));
 	assert.equal(auditSource(html, markdown.replace('42', '43'), 'https://example.com/paper', { tables: 'table' })[0].passed, false);
 	assert.equal(auditSource(html, markdown, 'https://example.com/paper', { images: '.missing' })[0].passed, false);
+});
+
+test('PLOS link audit checks local citation occurrences, targets and definitions', () => {
+	const url = 'https://journals.plos.org/plosone/article?id=test';
+	const link = '<a class="ref-tip" href="#x.ref001">1</a>';
+	const html = '<p>' + link + link + '</p><ol class="references"><li id="ref1"><span class="order">1.</span><a class="link-target" id="x.ref001"></a>Reference details.</li></ol>';
+	const audit = md => auditSource(html, md, url, { links: 'a.ref-tip' })[0];
+	const definition = '\n\n[^1]: Reference details.';
+	assert.ok(audit('Cited [^1] twice [^1].' + definition).passed);
+	assert.equal(audit('Only [^1].' + definition).missing, 1);
+	assert.equal(audit('Missing [^1] and [^1].').missing, 2);
+	assert.equal(audit('Wrong [^2] and [^2].' + definition).missing, 2);
+	assert.equal(audit('Code `[^1]` and `[^1]`.' + definition).missing, 2);
 });
 
 test('missing local samples are failures, not silently skipped or accepted', async () => {

@@ -38,11 +38,40 @@ test('Chrome permissions and identity mechanism stay unchanged', async () => {
 	assert.ok(!manifest.web_accessible_resources.some(group => group.resources.some(resource => resource === 'paper-save.html' || resource === '*')));
 });
 
+test('Chrome ships the paper editor and on-demand capture without reading tools', async () => {
+	const manifest = await json('dev/manifest.json');
+	assert.deepEqual(manifest, await json('src/manifest.chrome.json'));
+	assert.deepEqual(Object.keys(manifest.commands).sort(), ['_execute_action', 'quick_clip']);
+	assert.equal(manifest.content_scripts, undefined);
+	const resources = manifest.web_accessible_resources.flatMap(group => group.resources);
+	assert.ok(resources.includes('embedded.css'));
+	assert.match(await text('dev/embedded.css'), /#obsidian-clipper-container/);
+	assert.ok(!(await readdir(path.join(root, 'dev'))).some(name => /^(reader|highlighter|highlights|content-loader)[.-]/.test(name)));
+	for (const page of ['popup', 'side-panel', 'settings']) {
+		const { document } = parseHTML(await text('dev/' + page + '.html'));
+		assert.equal(document.querySelector('#reader-mode, #highlighter-mode, #reader-section, #highlighter-section, [value="reader"], [data-section="reader"], [data-section="highlighter"]'), null);
+		if (page === 'settings') {
+			assert.ok(document.querySelector('.paper-template-fields #note-content-format'));
+			assert.ok(document.querySelector('details:not([open]) #template-properties'));
+			assert.ok(document.querySelector('details:not([open]) #url-patterns'));
+		} else {
+			assert.ok(document.querySelector('#paper-preflight'));
+		}
+	}
+	for (const entry of ['background', 'content', 'popup', 'settings']) {
+		const bundle = await text('dev/' + entry + '.js');
+		assert.doesNotMatch(bundle, /toggleReaderMode|toggleHighlighterMode|setHighlighterMode|loadContentScriptForHighlights|paintHighlights/);
+		const { sources } = await json('dev/' + entry + '.js.map');
+		assert.ok(!sources.some(s => /\/src\/(reading-tools\/|utils\/(highlighter|reader|template-editor)\.ts)|\/node_modules\/@codemirror\//.test(s)), entry);
+		if (entry === 'settings') assert.ok(sources.some(s => s.endsWith('/src/utils/paper-template-editor.ts')));
+	}
+});
+
 test('packaged pages, icons and notices use the intended branding', async () => {
 	const manifest = await json('dev/manifest.json');
 	assert.equal(manifest.name, '__MSG_extensionName__');
 	assert.equal((await json('dev/_locales/en/messages.json')).extensionName.message, 'Paper Clipper');
-	for (const file of ['settings.html', 'popup.html', 'side-panel.html', 'highlights.html', 'reader.html', 'paper-library.html', 'paper-queue.html', 'paper-save.html']) {
+	for (const file of ['settings.html', 'popup.html', 'side-panel.html', 'paper-library.html', 'paper-queue.html', 'paper-save.html']) {
 		const html = await text(`dev/${file}`);
 		const { document } = parseHTML(html);
 		assert.match(document.title, /Paper Clipper/, file);

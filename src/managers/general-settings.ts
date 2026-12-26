@@ -9,7 +9,6 @@ import { createDefaultTemplate, getTemplates, saveTemplateSettings } from '../ma
 import { updateTemplateList, showTemplateEditor } from '../managers/template-ui';
 import { exportAllSettings, importAllSettings } from '../utils/import-export';
 import { Settings, Template } from '../types/types';
-import { exportHighlights, importHighlights } from './highlights-manager';
 import { getMessage, setupLanguageAndDirection } from '../utils/i18n';
 import { debounce } from '../utils/debounce';
 import browser from '../utils/browser-polyfill';
@@ -163,32 +162,31 @@ async function initializeVersionDisplay(): Promise<void> {
 	}
 }
 
-export function initializeGeneralSettings(): void {
-	loadSettings().then(async () => {
-		await setupLanguageAndDirection();
+export async function initializeGeneralSettings(): Promise<void> {
+	await loadSettings();
+	await setupLanguageAndDirection();
 
-		// Add version check initialization
-		await initializeVersionDisplay();
+	// Add version check initialization
+	await initializeVersionDisplay();
 
-
-		updateVaultList();
-		initializeShowMoreActionsToggle();
-		initializeBetaFeaturesToggle();
-		initializeVaultInput();
-		initializeOpenBehaviorDropdown();
-		initializeKeyboardShortcuts();
-		initializeToggles();
-		setShortcutInstructions();
-		initializeAutoSave();
-		initializeResetDefaultTemplateButton();
-		initializeExportImportAllSettingsButtons();
-		initializeHighlighterSettings();
-		initializeExportHighlightsButton();
-		initializeSaveBehaviorDropdown();
-		await initializePaperDirectory();
-		await initializeUsageChart();
-
-	});
+	updateVaultList();
+	initializeShowMoreActionsToggle();
+	initializeBetaFeaturesToggle();
+	initializeVaultInput();
+	initializeOpenBehaviorDropdown();
+	initializeKeyboardShortcuts();
+	initializeToggles();
+	setShortcutInstructions();
+	initializeAutoSave();
+	initializeResetDefaultTemplateButton();
+	initializeExportImportAllSettingsButtons();
+	if (process.env.PAPER_CLIPPER_READING === 'true') {
+		const tools = require('../reading-tools/settings') as typeof import('../reading-tools/settings');
+		tools.initializeHighlighterSettings();
+	}
+	initializeSaveBehaviorDropdown();
+	await initializePaperDirectory();
+	await initializeUsageChart();
 }
 
 async function initializePaperDirectory(): Promise<void> {
@@ -231,18 +229,12 @@ function saveSettingsFromForm(): void {
 	const openBehaviorDropdown = document.getElementById('open-behavior-dropdown') as HTMLSelectElement;
 	const showMoreActionsToggle = document.getElementById('show-more-actions-toggle') as HTMLInputElement;
 	const betaFeaturesToggle = document.getElementById('beta-features-toggle') as HTMLInputElement;
-	const highlighterToggle = document.getElementById('highlighter-toggle') as HTMLInputElement;
-	const alwaysShowHighlightsToggle = document.getElementById('highlighter-visibility') as HTMLInputElement;
-	const highlightBehaviorSelect = document.getElementById('highlighter-behavior') as HTMLSelectElement;
 
 	const updatedSettings = {
 		...generalSettings, // Keep existing settings
 		openBehavior: (openBehaviorDropdown?.value as Settings['openBehavior']) ?? generalSettings.openBehavior,
 		showMoreActionsButton: showMoreActionsToggle?.checked ?? generalSettings.showMoreActionsButton,
 		betaFeatures: betaFeaturesToggle?.checked ?? generalSettings.betaFeatures,
-		highlighterEnabled: highlighterToggle?.checked ?? generalSettings.highlighterEnabled,
-		alwaysShowHighlights: alwaysShowHighlightsToggle?.checked ?? generalSettings.alwaysShowHighlights,
-		highlightBehavior: highlightBehaviorSelect?.value ?? generalSettings.highlightBehavior
 	};
 
 	saveSettings(updatedSettings);
@@ -368,42 +360,12 @@ function initializeExportImportAllSettingsButtons(): void {
 	}
 }
 
-function initializeExportHighlightsButton(): void {
-	const exportHighlightsBtn = document.getElementById('export-highlights');
-	if (exportHighlightsBtn) {
-		exportHighlightsBtn.addEventListener('click', exportHighlights);
-	}
-
-	const importHighlightsBtn = document.getElementById('import-highlights');
-	if (importHighlightsBtn) {
-		importHighlightsBtn.addEventListener('click', importHighlights);
-	}
-}
-
-function initializeHighlighterSettings(): void {
-	initializeSettingToggle('highlighter-toggle', generalSettings.highlighterEnabled, (checked) => {
-		saveSettings({ ...generalSettings, highlighterEnabled: checked });
-	});
-
-	initializeSettingToggle('highlighter-visibility', generalSettings.alwaysShowHighlights, (checked) => {
-		saveSettings({ ...generalSettings, alwaysShowHighlights: checked });
-	});
-
-	const highlightBehaviorSelect = document.getElementById('highlighter-behavior') as HTMLSelectElement;
-	if (highlightBehaviorSelect) {
-		highlightBehaviorSelect.value = generalSettings.highlightBehavior;
-		highlightBehaviorSelect.addEventListener('change', () => {
-			saveSettings({ ...generalSettings, highlightBehavior: highlightBehaviorSelect.value });
-		});
-	}
-}
-
 async function initializeUsageChart(): Promise<void> {
 	const chartContainer = document.getElementById('usage-chart');
-	const metricSelect = document.getElementById('usage-metric-select') as HTMLSelectElement;
+	const metricSelect = document.getElementById('usage-metric-select') as HTMLSelectElement | null;
 	const periodSelect = document.getElementById('usage-period-select') as HTMLSelectElement;
 	const aggregationSelect = document.getElementById('usage-aggregation-select') as HTMLSelectElement;
-	if (!chartContainer || !metricSelect || !periodSelect || !aggregationSelect) return;
+	if (!chartContainer || !periodSelect || !aggregationSelect) return;
 
 	const history = await getClipHistory();
 
@@ -414,14 +376,14 @@ async function initializeUsageChart(): Promise<void> {
 		};
 
 		const chartData = aggregateUsageData(history, options);
-		await createUsageChart(chartContainer, chartData, metricSelect.value as UsageMetric);
+		await createUsageChart(chartContainer, chartData, (metricSelect?.value ?? 'saved') as UsageMetric);
 	};
 
 	// Initialize with default selections
 	await updateChart();
 
 	// Update when any selector changes
-	metricSelect.addEventListener('change', updateChart);
+	metricSelect?.addEventListener('change', updateChart);
 	periodSelect.addEventListener('change', updateChart);
 	aggregationSelect.addEventListener('change', updateChart);
 }

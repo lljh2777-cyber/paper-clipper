@@ -140,6 +140,61 @@ function expectLegend(markdown: string) {
 	expect(markdown.indexOf('Detailed panel description')).toBeLessThan(markdown.indexOf('After figure marker.'));
 }
 
+describe('PLOS figures', () => {
+	const doi = '10.1371/journal.pone.0304215';
+	const page = 'https://journals.plos.org/plosone/article?id=' + doi;
+	const id = doi + '.g001';
+	const image = (size: string, figureId = id) => new URL('article/figure/image?' +
+		(['large', 'original'].includes(size) ? 'download&' : '') + 'size=' + size + '&id=' + figureId, page).href;
+	const slide = (figureId: string) => '<div class="carousel-item" data-doi="' + figureId + '"><img loading="lazy" src="' + image('inline', figureId) + '"></div>';
+	const block = `<div class="figure" data-doi="${id}">
+		<div class="img-box"><a href="${image('medium')}" title="Click for larger image"><img class="thumbnail" alt="thumbnail" src="${image('inline')}"></a></div>
+		<div class="figure-inline-download">Download: <a href="${image('large')}">PNG larger image</a> <a href="${image('original')}">TIFF original image</a></div>
+		<div class="figcaption"><span>Fig 1. </span> </div><p class="caption_target"><a id="caption"></a></p>
+		<p>Area in km<sup>2</sup> with <em>panel A</em>.</p><p>Second legend sentence.</p>
+		<p class="caption_object"><a href="https://doi.org/${id}">https://doi.org/${id}</a></p></div>`;
+	const fixture = `<html><head><title>PLOS test</title><meta property="og:image" content="${image('inline', doi + '.g007')}"></head>
+		<body><article><h1>PLOS test</h1><div id="figure-carousel-section"><h2>Figures</h2>${slide(id)}${slide(id)}</div>
+		<h2>Results</h2><p>${paragraph}</p>${block}<h2>Supporting information</h2>
+		<p><a href="/supplement">Download supplement</a></p><p>${paragraph}</p></article></body></html>`;
+	test('manual and CLI extraction keep the first figure, rich legend and DOI without viewer controls', async () => {
+		const source = new DOMParser().parseFromString(fixture, 'text/html');
+		Object.defineProperty(source, 'URL', { value: page });
+		const before = source.documentElement.outerHTML;
+		const outputs = [createMarkdownContent(parseForClip(source).content, page),
+			(await clip({ html: fixture, url: page, template, documentParser: new DOMParser() })).content];
+		for (const md of outputs) {
+			expect(md.match(/!\[/g)).toHaveLength(1);
+			expect(md).toContain('![Fig 1](' + image('inline') + ')');
+			expect(md).toContain('**[Fig 1.](https://doi.org/' + id + ')** Area in km');
+			expect(md).toMatch(/km\s*<sup>2<\/sup> with \*panel A\*\./);
+			expect(md).toContain('Second legend sentence.');
+			expect(md).toContain('Download supplement');
+			expect(md).not.toMatch(/Click for larger|Download:|size=medium|size=large|size=original|## Figures|thumbnail/);
+		}
+		expect(source.documentElement.outerHTML).toBe(before);
+		expect(collectImageSources(source, page)[image('inline')]).toEqual({
+			large: image('large'), medium: image('medium'), original: image('original'),
+		});
+	});
+
+	test('retains unique slides, descriptive alt text, separate titles and unrelated links', () => {
+		const unique = doi + '.g002';
+		const html = fixture.replace(slide(id), slide(unique) + slide(unique)).replace('alt="thumbnail"', 'alt="Terrain map"')
+			.replace('</span> </div>', '</span> Title with <em>markup</em>.</div>')
+			.replace(image('large'), image('large', unique));
+		const doc = new DOMParser().parseFromString(html, 'text/html');
+		const result = prepareDocumentForExtraction(doc, page);
+		expect(result.querySelectorAll('#figure-carousel-section img')).toHaveLength(1);
+		expect(result.querySelector('#figure-carousel-section img')?.getAttribute('src')).toBe(image('inline', unique));
+		expect(result.querySelector('.img-box img')?.getAttribute('alt')).toBe('Terrain map');
+		expect(result.querySelector('.figure-inline-download a')?.getAttribute('href')).toBe(image('large', unique));
+		expect(result.querySelector('.figcaption em')?.textContent).toBe('markup');
+		expect(result.querySelector('.figure p sup')?.textContent).toBe('2');
+		expect(prepareDocumentForExtraction(doc, page.replace('plos.org', 'plos.org.example'))).toBe(doc);
+	});
+});
+
 describe('Nature full figure legends', () => {
 	test('keeps caption punctuation outside emphasis while retaining labels, values and an immutable source', async () => {
 		const source = new DOMParser().parseFromString(natureFiguresHtml, 'text/html');

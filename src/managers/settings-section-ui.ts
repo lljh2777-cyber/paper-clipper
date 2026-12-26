@@ -4,6 +4,11 @@ import { initializePropertyTypesManager } from './property-types-manager';
 
 export type SettingsSection = 'general' | 'properties' | 'highlighter' | 'reader' | 'templates';
 
+export function isSettingsSection(section: unknown): section is Exclude<SettingsSection, 'templates'> {
+	return section === 'general' || section === 'properties' ||
+		(process.env.PAPER_CLIPPER_READING === 'true' && (section === 'reader' || section === 'highlighter'));
+}
+
 export function showSettingsSection(section: SettingsSection, templateId?: string): void {
 	const sections = document.querySelectorAll('.settings-section');
 	const sidebarItems = document.querySelectorAll('#sidebar li[data-section]');
@@ -70,12 +75,7 @@ export function initializeSidebar(): void {
 			const target = event.target as HTMLElement;
 			const li = target.closest('li[data-section]') as HTMLElement | null;
 			const section = li?.dataset.section;
-			if (section === 'general'
-				|| section === 'properties'
-				|| section === 'highlighter'
-				|| section === 'reader') {
-				showSettingsSection(section as 'general' | 'properties' | 'highlighter' | 'reader');
-			}
+			if (isSettingsSection(section)) showSettingsSection(section);
 			if (settingsContainer) {
 				settingsContainer.classList.remove('sidebar-open');
 			}

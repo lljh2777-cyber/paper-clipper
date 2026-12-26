@@ -4,7 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { Marked } from 'marked';
 import { parseHTML } from 'linkedom';
-import { clipPaper, parseOptions as paperOptions } from './clip-paper.mjs';
+import { clipPaper, parseOptions as paperOptions, plosReferenceTargets } from './clip-paper.mjs';
 import { clip, parseOptions as clipOptions } from './clip.mjs';
 import { auditNatureLegends, compareWithoutAddedLegends } from './paper-captions.mjs';
 
@@ -32,6 +32,25 @@ function missingOccurrences(expected, actual) {
 		counts.set(value, counts.get(value) - 1);
 		return false;
 	});
+}
+
+// A local note counts for the original PLOS target only when its bibliography
+// ordinal is unambiguous and the output contains a real, nonempty definition.
+function localPlosCitations(source, markdown, url) {
+	const fragments = new Map();
+	for (const [href, ordinal] of plosReferenceTargets(source)) {
+		fragments.set(ordinal, fragments.has(ordinal) ? null : href);
+	}
+	const tokens = marked.lexer(stripFrontmatter(markdown));
+	const definitions = new Set();
+	const cited = [];
+	marked.walkTokens(tokens, token => {
+		if (token.type !== 'text' || token.tokens?.length) return;
+		for (const match of token.raw.matchAll(/^\[\^(\d+)\]:[ \t]+\S/gm)) definitions.add(match[1]);
+		for (const match of token.raw.matchAll(/(?<!\\)\[\^(\d+)\](?!:)/g)) cited.push(match[1]);
+	});
+	return cited.filter(n => fragments.get(n) && definitions.has(n))
+		.map(n => n + '\n' + new URL(fragments.get(n), url).href);
 }
 
 export function markdownMetrics(markdown) {
@@ -65,7 +84,55 @@ function excludeSections(markdown, names) {
 	return { text: kept.join(''), removed };
 }
 
-export function compareReference(actual, reference, { comparison = 'exact', excludeReferenceSections = [], referenceReplacements = [], referenceMissingNatureLegends, sourceHtml, url } = {}) {
+// Derive the expected layout from the retained publisher HTML alone. Each rule
+// must match a unique block in the manual reference before comparing the body.
+function springerLayoutRules(html, url, expected) {
+	if (!html || !url) throw new Error('Springer layout checks require the source HTML and URL.');
+	const { document } = parseHTML(html);
+	const rules = [];
+	const counts = { fullSizeControls: 0, extendedFigures: 0, supplements: 0 };
+	function media(value) {
+		const link = new URL(value, url);
+		if (link.origin !== 'https://media.springernature.com') throw new Error('Unexpected publisher media URL.');
+		return link.href;
+	}
+	if (expected.fullSizeControls) {
+		for (const figure of document.querySelectorAll('figure')) {
+			const control = figure.querySelector('a[href*="/figures/"]');
+			if (!control || normalize(control.textContent) !== 'Full size image') continue;
+			const label = normalize(figure.querySelector('figcaption')?.textContent ?? '');
+			const href = new URL(control.getAttribute('href'), url).href;
+			if (label !== 'Fig. ' + (++counts.fullSizeControls) || href !== url + '/figures/' + counts.fullSizeControls)
+				throw new Error('Unexpected figure number or full-size control target.');
+			const src = media(figure.querySelector('picture source[type="image/webp"]')?.getAttribute('srcset'));
+			const image = '![' + label + '](' + src + ')';
+			const title = '**' + label + '**';
+			rules.push({ from: title + '\n\n' + image + '\n\n[Full size image](' + href + ')',
+				to: image + '\n\n' + title, reason: 'Place ' + label + ' below its image and omit the full-size control.' });
+		}
+	}
+	for (const link of document.querySelectorAll('h3 a[data-test="supp-info-link"]')) {
+		const name = normalize(link.textContent);
+		const from = '### ' + name;
+		const image = link.getAttribute('data-supp-info-image');
+		if (image) {
+			if (!name.startsWith('Extended Data Fig. ' + (++counts.extendedFigures) + ' ')) throw new Error('Unexpected extended figure order.');
+			rules.push({ from, to: from + '\n\n![' + name + '](' + media(image) + ')\n\n' + name,
+				reason: 'Include the publisher image and label for extended figure ' + counts.extendedFigures + '.' });
+		} else {
+			const href = media(link.getAttribute('href'));
+			const download = /^(.+) \((download [A-Z]+) \)$/.exec(name);
+			const to = download ? '**' + download[1] + '** ([' + download[2] + '](' + href + '))' : '**[' + name + '](' + href + ')**';
+			rules.push({ from, to, reason: 'Preserve the publisher download link for supplement ' + (++counts.supplements) + '.' });
+		}
+	}
+	for (const [key, total] of Object.entries(counts)) {
+		if (expected[key] !== total) throw new Error('Unexpected Springer layout count for ' + key + '.');
+	}
+	return rules;
+}
+
+export function compareReference(actual, reference, { comparison = 'exact', excludeReferenceSections = [], referenceReplacements = [], referenceMissingNatureLegends, springerLayout, sourceHtml, url } = {}) {
 	if (!['exact', 'whitespace'].includes(comparison)) throw new Error('Unknown reference comparison mode.');
 	let a = stripFrontmatter(actual);
 	let sourceCaptionAdditions;
@@ -78,7 +145,8 @@ export function compareReference(actual, reference, { comparison = 'exact', excl
 	const b = stripFrontmatter(reference);
 	const filtered = excludeReferenceSections.length ? excludeSections(b, excludeReferenceSections) : { text: b, removed: [] };
 	const applied = [];
-	for (const replacement of referenceReplacements) {
+	const layoutRules = springerLayout ? springerLayoutRules(sourceHtml, url, springerLayout) : [];
+	for (const replacement of [...referenceReplacements, ...layoutRules]) {
 		if (!replacement.from || typeof replacement.to !== 'string' || !replacement.reason || filtered.text.split(replacement.from).length !== 2) {
 			throw new Error('A reviewed reference replacement must match exactly once and include a reason.');
 		}
@@ -122,6 +190,7 @@ export function auditSource(html, markdown, url, selectors = {}) {
 			missing = elements.map(image => new URL(image.getAttribute('src'), url).href).filter(src => !found.has(src));
 		} else if (kind === 'links') {
 			const found = [...output.querySelectorAll('a[href]')].map(a => `${normalize(a.textContent)}\n${new URL(a.getAttribute('href'), url).href}`);
+			if (new URL(url).hostname === 'journals.plos.org') found.push(...localPlosCitations(source, markdown, url));
 			missing = missingOccurrences(elements.filter(a => a.textContent.trim() && a.getAttribute('href')?.startsWith('#'))
 				.map(a => `${normalize(a.textContent)}\n${new URL(a.getAttribute('href'), url).href}`), found);
 		} else throw new Error(`Unknown source check: ${kind}`);

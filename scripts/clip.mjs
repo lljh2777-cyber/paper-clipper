@@ -9,11 +9,13 @@ import { importPapers, parseOptions as parseImportOptions } from './import-paper
 import { archivePapers, parseOptions as parseArchiveOptions, validateVaultDestination } from './archive-papers.mjs';
 import { canonicalUrl } from './paper-metadata.mjs';
 import { qualitySummary } from './paper-validation.mjs';
+import { main as checkPaper, printIntegrity } from './check-paper.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const commonFlags = ['template', 'min-words', 'require-section', 'timeout', 'overwrite', 'download-assets'];
+const commonFlags = ['template', 'min-words', 'require-section', 'timeout', 'overwrite', 'download-assets', 'image-quality'];
 const urlFlags = ['fetch', 'profile', 'login', 'headed', 'wait-for', 'settle'];
 const usage = `Usage: npm run clip -- <url | file.html | directory> [options]
+       npm run clip -- --check <paper.md | archive-folder> [--repair-images] [--json]
 
 Automatically capture a URL or import Clipper HTML/JSON export pairs.
 Imports stay offline unless --download-assets is set.
@@ -27,6 +29,7 @@ Common options:
       --timeout <ms>         Timeout per fetch/conversion phase (default: 60000)
       --overwrite            Replace Markdown only after checks pass
       --download-assets      Save image attachments and use relative image paths
+      --image-quality <mode>  standard, hd, or hd-original (default) with --download-assets
       --vault <directory>        Archive accepted Markdown and local images into a Vault
       --papers-dir <path>        Relative paper folder inside --vault (default: Papers; in folder layout: root)
       --archive-layout <layout>  Archive structure: vault (default) or folder (YEAR_ShortTitle__SafeDOI)
@@ -101,6 +104,7 @@ export function parseOptions(args) {
 		'require-section': { type: 'string', multiple: true, default: [] },
 		overwrite: { type: 'boolean', default: false },
 		'download-assets': { type: 'boolean', default: false },
+		'image-quality': { type: 'string' },
 		vault: { type: 'string' },
 		'papers-dir': { type: 'string' },
 		'archive-layout': { type: 'string' },
@@ -244,6 +248,7 @@ async function captureUrl(options) {
 			paperReport: path.join(report.artifactDirectory, 'report.json'), artifactDirectory: report.artifactDirectory,
 		});
 		if (report.assets) item.assets = report.assets;
+		if (report.integrity) Object.assign(item, { integrity: report.integrity, integrityPath: report.integrityPath });
 		if (attempt) {
 			item.title = attempt.title;
 			item.quality = attempt.quality;
@@ -327,6 +332,10 @@ export function printResult({ report, reportPath }, log = console.log) {
 		}
 		if (item.paperReport) log(`  Details: ${item.paperReport}`);
 		if (item.assets) log(`  Images: ${item.assets.downloaded} downloaded, ${item.assets.failed} unresolved (${item.assets.status}).`);
+		if (item.integrity) {
+			printIntegrity(item.integrity, log);
+			log('  ' + item.integrityPath);
+		}
 		if (item.archive) {
 			log(`  Vault: ${item.archive.status}${item.archive.reason ? ` (${item.archive.reason})` : ''}`);
 			if (item.archive.output) log(`  Vault note: ${item.archive.output}`);
@@ -347,6 +356,7 @@ export function printResult({ report, reportPath }, log = console.log) {
 }
 
 export async function main(args = process.argv.slice(2)) {
+	if (args[0] === '--check') return checkPaper(args.slice(1));
 	const options = parseOptions(args);
 	if (options.help) { console.log(usage); return 0; }
 	const result = await clip(options);

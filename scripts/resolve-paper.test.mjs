@@ -41,6 +41,16 @@ test('unique exact title wins even when not first; returned identity is DOI not 
 	assert.equal(result.searchLimit, 20);
 });
 
+test('accepts posted-content with a posted date and keeps same-title works ambiguous', async () => {
+	const preprint = { ...work(title, '10.64898/2026.09.09.123456'), type: 'posted-content',
+		published: undefined, issued: undefined, posted: { 'date-parts': [[2026, 9, 9]] } };
+	const result = await resolvePaper(title, { fetchImpl: fetchItems([preprint]) });
+	assert.equal(result.status, 'resolved');
+	assert.equal(result.selected.type, 'posted-content');
+	assert.equal(result.selected.year, 2026);
+	assert.equal((await resolvePaper(title, { fetchImpl: fetchItems([preprint, work()]) })).status, 'needs-selection');
+});
+
 test('normalization handles publisher inline markup and typography, but not arbitrary approximation', async () => {
 	assert.equal(normalizeTitle('  A <i>model</i> &amp; its \u201cdata\u201d. '), 'a model & its "data"');
 	assert.equal((await resolvePaper(title, { fetchImpl: fetchItems([work(title.replace('graph-based', 'graph\u2013based') + '.')]) })).status, 'resolved');
@@ -74,7 +84,7 @@ test('search is bounded, sends only explicit contact data, and encodes query par
 			assert.equal(url.origin, 'https://api.crossref.org');
 			assert.equal(url.searchParams.get('query.title'), 'A paper: input & query.title=other / results');
 			assert.equal(url.searchParams.get('rows'), '20');
-			assert.equal(url.searchParams.get('filter'), 'type:journal-article');
+			assert.equal(url.searchParams.get('filter'), 'type:journal-article,type:posted-content');
 			assert.equal(url.searchParams.get('mailto'), mailto ?? null);
 			assert.equal(config.redirect, 'error');
 			assert.ok(config.signal instanceof AbortSignal);

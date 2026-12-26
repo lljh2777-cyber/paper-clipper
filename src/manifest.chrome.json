@@ -36,27 +36,14 @@
 	"background": {
 		"service_worker": "background.js"
 	},
-	"content_scripts": [
-		{
-			"matches": [
-				"http://*/*",
-				"https://*/*"
-			],
-			"js": [
-				"content-loader.js"
-			]
-		}
-	],
 	"web_accessible_resources": [
 		{
 			"resources": [
-				"reader.css",
-				"reader-script.js",
 				"browser-polyfill.min.js",
 				"style.css",
 				"side-panel.html",
-				"flatten-shadow-dom.js",
-				"highlighter.css"
+				"embedded.css",
+				"flatten-shadow-dom.js"
 			],
 			"extension_ids": [
 				"*"
@@ -83,20 +70,6 @@
 				"mac": "Alt+Shift+O"
 			},
 			"description": "__MSG_commandQuickClip__"
-		},
-		"toggle_highlighter": {
-			"suggested_key": {
-				"default": "Alt+Shift+H",
-				"mac": "Alt+Shift+H"
-			},
-			"description": "__MSG_commandToggleHighlighter__"
-		},
-		"toggle_reader": {
-			"suggested_key": {
-				"default": "Alt+Shift+R",
-				"mac": "Alt+Shift+R"
-			},
-			"description": "__MSG_commandToggleReader__"
 		}
 	}
 }

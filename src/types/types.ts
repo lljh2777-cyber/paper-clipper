@@ -22,6 +22,8 @@ export interface ExtractedContent {
 	[key: string]: string;
 }
 
+export const PROPERTY_TYPES: readonly string[] = ['text', 'multitext', 'number', 'checkbox', 'date', 'datetime'];
+
 export interface PropertyType {
 	name: string;
 	type: string;
@@ -76,6 +78,7 @@ export interface Settings {
 	ratings: Rating[];
 	saveBehavior: SaveBehavior;
 	useDefaultPaperDirectory: boolean;
+	paperImageQuality: import('../utils/image-sources.mjs').ImageQuality;
 }
 
 export interface HistoryEntry {

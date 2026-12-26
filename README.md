@@ -20,9 +20,22 @@ saves its images alongside it, and includes the archive reports. The other forma
 structure, a single Markdown file with image links, and Markdown copied to the
 clipboard. **Use default folder** applies to all three file formats. Turn it off
 to choose the destination for each save. See [directory saves](docs/default-paper-directory.md)
-and [ZIP archives](docs/manual-image-archive.md).
+and [ZIP archives](docs/manual-image-archive.md). The **Images** selector
+offers **Standard**, **HD** and **HD + originals** (default). The same
+[publisher and quality rules](docs/paper-assets.md#image-quality) apply
+to the CLI and Skill. Use `--download-assets --image-quality hd` for
+large display images without extra TIFFs.
 
-The primary interactive route is now the [usual-browser queue](docs/browser-queue.md):
+In Chrome, open **Settings → Templates** to edit a template name, note name
+and Markdown body. Insert a field at the cursor with the buttons above the
+editor. Expand **Properties** or **Matching rules and Obsidian** to edit
+metadata, URL triggers, vault and path. Existing template expressions, filters
+and import/export remain available. Chrome no longer offers reader mode or
+highlight management. A saved reader startup preference opens the popup.
+
+The local Codex Skill uses the [built-in browser](docs/in-app-browser.md) by
+default and saves Markdown with public images. The usual Chrome workflow uses
+the [extension queue](docs/browser-queue.md). To use it,
 pair the modified extension once, keep the browser open (the queue page may close), then run
 `npm run paper:browser -- "DOI" --download-assets`. Paper tabs are captured and
 converted automatically, pausing for human login or verification when needed.
@@ -126,6 +139,11 @@ open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**,
 and select `dist_firefox/manifest.json`. The Xcode project under `xcode/` is the inherited Obsidian Web Clipper simulator wrapper.
 
 ### Run tests
+
+Run `npm run test:paper-parity` to rebuild the CLI and Chrome development
+extension and compare saved articles and images with the Skill. The
+[regression guide](docs/paper-parity.md) covers the offline cases and
+how to replay a local PLOS capture.
 
 ```
 npm test

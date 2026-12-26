@@ -222,6 +222,18 @@ it('shows image fallback independently of preservation and does not claim missin
 	expect(close).not.toHaveBeenCalled();
 });
 
+it('reports a missing TIFF when all embedded images were saved successfully', async () => {
+	const checks = unassessedManualExportChecks();
+	checks.images = { status: 'passed', scope: 'test', downloaded: 2, originalFallbacks: 0,
+		originals: { downloaded: 1, failed: 1, bytes: 128 } };
+	vi.mocked(savePaperDirectory).mockResolvedValue({ folder: 'paper-folder', checks });
+	await import('./paper-save');
+	await vi.waitFor(() => expect(browser.tabs.update).toHaveBeenCalled());
+	expect(status().textContent).toContain('paperSaveTiffUnavailable: 1');
+	expect(status().textContent).not.toContain('paperSaveImageFallback');
+	expect(close).not.toHaveBeenCalled();
+});
+
 it('keeps an existing DOI archive without writing or claiming a new save succeeded', async () => {
 	vi.mocked(savePaperDirectory).mockRejectedValue(new PaperDirectoryError('duplicate', 'Original folder'));
 	await import('./paper-save');

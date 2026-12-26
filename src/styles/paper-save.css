@@ -7,6 +7,27 @@ h2 { font-size: 18px; margin: 0 0 20px; }
 main { max-width: 850px; padding: 32px 24px; margin: auto; }
 p { line-height: 1.6; overflow-wrap: anywhere; }
 #paper-title { font-weight: 600; }
+.integrity-panel { font-size: 14px; line-height: 1.55; margin-block: 12px; }
+.integrity-panel summary { cursor: pointer; font-weight: 600; width: fit-content; }
+.integrity-panel details .integrity-metrics { grid-template-columns: repeat(auto-fit, minmax(min(330px, 100%), 1fr)); font-size: 13px; }
+.integrity-panel details .integrity-metrics div { flex-wrap: wrap; }
+.integrity-panel p { margin: 8px 0; }
+.integrity-panel button { margin: 4px 10px 4px 0; }
+.integrity-panel button + button { color: white; background: #126d61; border-color: #126d61; }
+.integrity-panel button + button:hover { background: #0f5d54; }
+.integrity-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(255px, 100%), 1fr)); gap: 1px; margin: 10px 0; background: #dce1e5; border: 1px solid #dce1e5; border-radius: 8px; overflow: hidden; }
+.integrity-metrics div { display: flex; gap: 8px; justify-content: space-between; background: white; padding: 10px 14px; }
+.integrity-metrics dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 600; }
+.integrity-metrics [data-state=pass] dd { color: #126d61; }
+.integrity-panel [data-state=attention] { color: #8c5006; }
+.integrity-metrics [data-state=unchecked], .integrity-panel p[data-state=info] { color: #576874; font-size: 13px; }
+@media (prefers-color-scheme: dark) {
+	.integrity-metrics { background: #41484d; border-color: #41484d; }
+	.integrity-metrics div { background: #202528; }
+	.integrity-metrics [data-state=pass] dd { color: #75d0c7; }
+	.integrity-panel [data-state=attention] { color: #f0b86b; }
+	.integrity-metrics [data-state=unchecked], .integrity-panel p[data-state=info] { color: #b0b8bd; }
+}
 #save-directory { color: #5c6268; }
 #save-status { min-height: 52px; color: #246147; white-space: pre-line; }
 #save-status[data-warning=true] { color: #856000; }

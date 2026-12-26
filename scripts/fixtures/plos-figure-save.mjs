@@ -54,11 +54,11 @@ export async function checkPlosFigureSave(context, worker, origin, png) {
 		const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('PLOS');
 		const paper = (await dir.values().next()).value;
 		const images = await paper.getDirectoryHandle('images');
-		const file = await (await images.getFileHandle('image-1.png')).getFile();
+		const file = await (await images.getFileHandle('Fig-1.png')).getFile();
 		return { bytes: [...new Uint8Array(await file.arrayBuffer())], md: await (await (await paper.getFileHandle('paper.md')).getFile()).text() };
 	});
 	assert.deepEqual(Buffer.from(result.bytes), png);
-	assert.equal(result.md.match(/\(<images\/image-1\.png>\)/g)?.length, 2);
+	assert.equal(result.md.match(/\(<images\/Fig-1\.png>\)/g)?.length, 2);
 	await popup.close();
 	await article.close();
 }

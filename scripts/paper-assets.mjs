@@ -5,15 +5,18 @@ import https from 'node:https';
 import { BlockList, isIP } from 'node:net';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { fromMarkdown } from 'mdast-util-from-markdown';
+import { indexMarkdown, imageEdits, applyEdits } from '../src/utils/markdown-images.mjs';
 import { parseFragment } from 'parse5';
-import { imageDownloadCandidates } from '../src/utils/image-sources.mjs';
+import { collectImageSources, defaultImageQuality, isImageQuality } from '../src/utils/image-sources.mjs';
+import { imageLimits, imageTimeout, retryDelays, isRetryableImageStatus, isDisplayMime, imageExtension,
+	imageJobs, selectDisplayImage, displayDetails } from '../src/utils/image-policy.mjs';
+export { imageExtension };
+import { imageRecord } from '../src/utils/paper-integrity.mjs';
+export { collectPlosFigures } from '../src/utils/image-sources.mjs';
 
-export const assetLimits = Object.freeze({ maxImages: 200, maxBytes: 20 * 1024 * 1024, maxTotalBytes: 100 * 1024 * 1024, timeout: 30000, redirects: 5 });
-const retryDelays = [300, 900];
-const isRetryableStatus = status => status === 408 || status === 429 || (status >= 500 && status <= 599);
+export const assetLimits = Object.freeze({ maxImages: imageLimits.count, maxBytes: imageLimits.file,
+	maxTotalBytes: imageLimits.total, timeout: imageTimeout, redirects: 5 });
 const nonRetryable = error => Object.assign(error, { retryable: false });
-const types = new Map([['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/gif', 'gif'], ['image/webp', 'webp'], ['image/avif', 'avif']]);
 const blocked = new BlockList();
 for (const [address, prefix] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8],
 	['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.168.0.0', 16],
@@ -46,20 +49,7 @@ function publicLookup(hostname, options, callback) {
 	});
 }
 
-export function imageExtension(bytes, contentType) {
-	const type = contentType.split(';')[0].trim().toLowerCase();
-	const extension = types.get(type);
-	const matches = extension === 'png' ? bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
-		: extension === 'jpg' ? bytes.length >= 4 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255
-		: extension === 'gif' ? /^GIF8[79]a$/.test(bytes.subarray(0, 6).toString('ascii'))
-		: extension === 'webp' ? bytes.subarray(0, 4).toString() === 'RIFF' && bytes.subarray(8, 12).toString() === 'WEBP'
-		: extension === 'avif' ? bytes.subarray(4, 8).toString() === 'ftyp' && /avif|avis/.test(bytes.subarray(8, 32).toString('ascii')) : false;
-	if (!extension) throw new Error(`Unsupported image Content-Type: ${type || '(missing)'}.`);
-	if (!matches) throw new Error('Image bytes do not match the declared image type.');
-	return extension;
-}
-
-async function fetchImageOnce(value, { timeout = assetLimits.timeout, maxBytes = assetLimits.maxBytes, lookup = publicLookup } = {}) {
+async function fetchImageOnce(value, { timeout = assetLimits.timeout, maxBytes = assetLimits.maxBytes, lookup = publicLookup, tiff = false } = {}) {
 	const signal = AbortSignal.timeout(timeout);
 	let url;
 	try { url = imageUrl(value); } catch (error) { throw nonRetryable(error); }
@@ -67,7 +57,7 @@ async function fetchImageOnce(value, { timeout = assetLimits.timeout, maxBytes =
 		const result = await new Promise((resolve, reject) => {
 			const request = (url.protocol === 'https:' ? https : http).get(url, {
 				signal, lookup, agent: false,
-				headers: { Accept: 'image/png,image/jpeg,image/gif,image/webp,image/avif', 'Accept-Encoding': 'identity' },
+				headers: { Accept: tiff ? 'image/tiff' : 'image/png,image/jpeg,image/gif,image/webp,image/avif', 'Accept-Encoding': 'identity' },
 			}, response => {
 				response.on('error', reject);
 				const status = response.statusCode;
@@ -77,11 +67,12 @@ async function fetchImageOnce(value, { timeout = assetLimits.timeout, maxBytes =
 					return;
 				}
 				const contentType = response.headers['content-type'] ?? '';
-				if (status !== 200 || !types.has(contentType.split(';')[0].trim().toLowerCase()) || Number(response.headers['content-length']) > maxBytes) {
+				const type = contentType.split(';')[0].trim().toLowerCase();
+				if (status !== 200 || (tiff ? type !== 'image/tiff' : !isDisplayMime(type)) || Number(response.headers['content-length']) > maxBytes) {
 					response.destroy();
 					if (status !== 200) {
 						const err = new Error(`Image HTTP ${status}.`);
-						reject(isRetryableStatus(status) ? err : nonRetryable(err));
+						reject(isRetryableImageStatus(status) ? err : nonRetryable(err));
 					} else {
 						reject(nonRetryable(new Error(Number(response.headers['content-length']) > maxBytes
 							? 'Image exceeds the byte limit.' : `Unsupported image Content-Type: ${contentType || '(missing)'}.`)));
@@ -106,16 +97,16 @@ async function fetchImageOnce(value, { timeout = assetLimits.timeout, maxBytes =
 			continue;
 		}
 		try {
-			return { ...result, extension: imageExtension(result.bytes, result.contentType) };
+			return { ...result, extension: imageExtension(result.bytes, result.contentType, { tiff }) };
 		} catch (error) { throw nonRetryable(error); }
 	}
 	throw nonRetryable(new Error('Image exceeded the redirect limit.'));
 }
 
-export async function fetchImage(value, { timeout = assetLimits.timeout, maxBytes = assetLimits.maxBytes, lookup = publicLookup, retries = timeout >= 500 ? retryDelays.length : 0 } = {}) {
+export async function fetchImage(value, { timeout = assetLimits.timeout, maxBytes = assetLimits.maxBytes, lookup = publicLookup, tiff = false, retries = timeout >= 500 ? retryDelays.length : 0 } = {}) {
 	for (let attempt = 0; ; attempt++) {
 		try {
-			return await fetchImageOnce(value, { timeout, maxBytes, lookup });
+			return await fetchImageOnce(value, { timeout, maxBytes, lookup, tiff });
 		} catch (error) {
 			if (error?.retryable === false || attempt >= retries) throw error;
 			await delay(retryDelays[Math.min(attempt, retryDelays.length - 1)]);
@@ -123,105 +114,127 @@ export async function fetchImage(value, { timeout = assetLimits.timeout, maxByte
 	}
 }
 
-export function collectImages(markdown) {
-	const frontmatter = markdown.match(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/)?.[0] ?? '';
-	const offset = frontmatter.length;
-	const tree = fromMarkdown(markdown.slice(offset));
-	const definitions = new Map();
-	const images = [];
-	const walk = (node, visit) => { visit(node); for (const child of node.children ?? []) walk(child, visit); };
-	walk(tree, node => { if (node.type === 'definition' && !definitions.has(node.identifier)) definitions.set(node.identifier, node); });
-	walk(tree, node => {
-		const start = offset + node.position.start.offset;
-		if (node.type === 'image' || node.type === 'imageReference') {
-			const definition = node.type === 'image' ? node : definitions.get(node.identifier);
-			if (definition) images.push({ format: 'markdown', start, end: offset + node.position.end.offset, url: definition.url, alt: node.alt, title: definition.title });
-		} else if (node.type === 'html') {
-			const fragment = parseFragment(node.value, { sourceCodeLocationInfo: true });
-			const visitHtml = element => {
-				if (['pre', 'code', 'script', 'style', 'template', 'textarea'].includes(element.tagName)) return;
-				if (element.tagName === 'img') {
-					const location = element.sourceCodeLocation;
-					const src = element.attrs.find(attr => attr.name === 'src');
-					if (src && location?.attrs?.src) {
-						const attr = location.attrs.src;
-						const srcset = location.attrs.srcset;
-						images.push({ format: 'html', url: src.value, start: start + attr.startOffset, end: start + attr.endOffset,
-							remove: srcset ? { start: start + srcset.startOffset, end: start + srcset.endOffset } : undefined });
-					}
-				}
-				for (const child of element.childNodes ?? []) visitHtml(child);
-			};
-			visitHtml(fragment);
-		}
-	});
-	return images.sort((a, b) => a.start - b.start);
-}
-
-function markdownImage(image, destination) {
-	const alt = (image.alt ?? '').replace(/[\\[\]]/g, '\\$&').replace(/\r?\n/g, ' ');
-	const title = image.title ? ` "${image.title.replace(/[\\"]/g, '\\$&').replace(/\r?\n/g, ' ')}"` : '';
-	return `![${alt}](<${destination}>${title})`;
-}
-
-export async function localizeImages(markdown, { output, url, timeout = assetLimits.timeout, imageSources = {} }, { download = fetchImage, limits = assetLimits } = {}) {
-	const images = collectImages(markdown);
-	const report = { requested: true, status: 'complete', occurrences: images.length, downloaded: 0, failed: 0, bytes: 0, items: [] };
-	const replacements = [];
-	const assets = new Map();
-	let directory;
-	for (const image of images) {
-		let key;
-		let error;
-		try { key = imageUrl(image.url, url).href; }
-		catch (cause) { key = image.url; error = cause.message; }
-		let item = assets.get(key);
-		if (!item) {
-			item = { source: key, status: 'failed', occurrences: 0 };
-			assets.set(key, item);
-			report.items.push(item);
-			try {
-				if (error) throw new Error(error);
-				if (assets.size > limits.maxImages) throw new Error('Paper exceeds the unique image limit.');
-				if (report.bytes >= limits.maxTotalBytes) throw new Error('Paper exceeds the total image byte limit.');
-				const candidates = imageDownloadCandidates(key, url, imageSources);
-				let result, extension, selected;
-				for (const [index, candidate] of candidates.entries()) {
-					try {
-						selected = imageUrl(candidate, url).href;
-						result = await download(selected, { timeout: Math.min(timeout, limits.timeout), maxBytes: Math.min(limits.maxBytes, limits.maxTotalBytes - report.bytes) });
-						extension = imageExtension(result.bytes, result.contentType);
-						if (result.bytes.length > limits.maxBytes || report.bytes + result.bytes.length > limits.maxTotalBytes) throw new Error('Image exceeds the byte limit.');
-						item.selection = candidates.length === 1 ? 'original' : index === 0 ? 'preferred' : 'original-fallback';
-						break;
-					} catch (cause) { if (index === candidates.length - 1) throw cause; }
-				}
-				if (!directory) {
-					// Fresh sibling directories preserve previous attachments during overwrite.
-					await mkdir(path.dirname(output), { recursive: true });
-					directory = await mkdtemp(path.join(path.dirname(output), `${path.basename(output, path.extname(output)).slice(0, 60)}.assets-`));
-					report.directory = directory;
-				}
-				const file = path.join(directory, `image-${String(report.downloaded + 1).padStart(3, '0')}.${extension}`);
-				await writeFile(file, result.bytes, { flag: 'wx' });
-				Object.assign(item, { status: 'downloaded', file, relativePath: path.relative(path.dirname(output), file).split(path.sep).map(encodeURIComponent).join('/'),
-					finalUrl: result.finalUrl ?? selected, contentType: result.contentType, bytes: result.bytes.length });
-				report.downloaded++;
-				report.bytes += result.bytes.length;
-			} catch (cause) {
-				item.error = cause.message;
-				report.failed++;
+// The CLI additionally accepts raw HTML image attributes. Chrome rejects
+// arbitrary media embeds before creating an offline archive.
+function htmlImages(html, start, images) {
+	const fragment = parseFragment(html, { sourceCodeLocationInfo: true });
+	const visitHtml = element => {
+		if (['pre', 'code', 'script', 'style', 'template', 'textarea'].includes(element.tagName)) return;
+		if (element.tagName === 'img') {
+			const location = element.sourceCodeLocation;
+			const src = element.attrs.find(attr => attr.name === 'src');
+			if (src && location?.attrs?.src) {
+				const attr = location.attrs.src;
+				const srcset = location.attrs.srcset;
+				images.push({ format: 'html', url: src.value, alt: element.attrs.find(attr => attr.name === 'alt')?.value,
+					start: start + attr.startOffset, end: start + attr.endOffset,
+					remove: srcset ? { start: start + srcset.startOffset, end: start + srcset.endOffset } : undefined });
 			}
 		}
-		item.occurrences++;
-		if (item.status === 'downloaded') {
-			replacements.push({ start: image.start, end: image.end, text: image.format === 'html' ? `src="${item.relativePath}"` : markdownImage(image, item.relativePath) });
-			if (image.remove) replacements.push({ ...image.remove, text: '' });
+		for (const child of element.childNodes ?? []) visitHtml(child);
+	};
+	visitHtml(fragment);
+}
+
+export function collectImages(markdown) {
+	return indexMarkdown(markdown, htmlImages).images;
+}
+
+// Bound companion files to the same directory and basename as the embedded
+// image. A conversion report cannot point the archiver at an unrelated path.
+export function imageAttachments(item) {
+	const files = [{ asset: item, tiff: false }];
+	if (item.original?.status === 'downloaded') {
+		const paired = value => value.replace(/\.(png|jpg|gif|webp|avif)$/, '.tif');
+		if (paired(item.file) === item.file || item.original.file !== paired(item.file) ||
+			item.original.relativePath !== paired(item.relativePath)) throw new Error('Invalid TIFF companion path.');
+		files.push({ asset: item.original, tiff: true });
+	}
+	return files;
+}
+
+export function parseImageQuality(values) {
+	const quality = values['image-quality'];
+	if (quality !== undefined && !isImageQuality(quality)) throw new Error('--image-quality must be standard, hd or hd-original.');
+	if (quality !== undefined && !values['download-assets']) throw new Error('--image-quality requires --download-assets.');
+	return values['download-assets'] ? quality ?? defaultImageQuality : undefined;
+}
+
+export async function localizeImages(markdown, { output, url, timeout = assetLimits.timeout, document, imageQuality = defaultImageQuality, imageSources = document ? collectImageSources(document, url) : {} }, { download = fetchImage, limits = assetLimits } = {}) {
+	if (!isImageQuality(imageQuality)) throw new Error('Unknown image quality.');
+	const images = collectImages(markdown);
+	const invalid = new Map();
+	for (const image of images) {
+		try { image.url = imageUrl(image.url, url).href; }
+		catch (cause) { invalid.set(image.url, cause); }
+	}
+	// Preserve the CLI's three-digit fallback names for unlabelled images.
+	const jobs = imageJobs(images, url, imageSources, imageQuality, 3);
+	const records = [];
+	const report = { requested: true, quality: imageQuality, status: 'complete', occurrences: images.length, downloaded: 0, failed: 0, bytes: 0, items: [] };
+	const destinations = new Map();
+	let directory;
+	const store = async (stem, extension, result) => {
+		if (!directory) {
+			// Fresh sibling directories preserve previous attachments during overwrite.
+			await mkdir(path.dirname(output), { recursive: true });
+			directory = await mkdtemp(path.join(path.dirname(output), `${path.basename(output, path.extname(output)).slice(0, 60)}.assets-`));
+			report.directory = directory;
+		}
+		const file = path.join(directory, stem + '.' + extension);
+		await writeFile(file, result.bytes, { flag: 'wx' });
+		report.bytes += result.bytes.length;
+		return { status: 'downloaded', file, relativePath: path.relative(path.dirname(output), file).split(path.sep).map(encodeURIComponent).join('/'),
+			contentType: result.contentType, bytes: result.bytes.length };
+	};
+	const retrieve = async (value, tiff = false) => {
+		const selected = imageUrl(value, url).href;
+		const maxBytes = Math.min(limits.maxBytes, limits.maxTotalBytes - report.bytes);
+		if (maxBytes <= 0) throw new Error('Paper exceeds the total image byte limit.');
+		const result = await download(selected, { timeout: Math.min(timeout, limits.timeout), maxBytes, tiff });
+		const extension = imageExtension(result.bytes, result.contentType, { tiff });
+		if (result.bytes.length > maxBytes) throw new Error('Image exceeds the byte limit.');
+		return { ...result, extension };
+	};
+	for (const job of jobs) {
+		const { url: key, occurrences, index, stem } = job;
+		const item = { source: key, status: 'failed', occurrences };
+		report.items.push(item);
+		try {
+			if (invalid.has(key)) throw invalid.get(key);
+			if (index >= limits.maxImages) throw new Error('Paper exceeds the unique image limit.');
+			const result = await selectDisplayImage(job, retrieve);
+			Object.assign(item, await store(stem, result.extension, result),
+				{ finalUrl: result.finalUrl ?? result.selectedUrl }, displayDetails(result));
+			records.push(await imageRecord(url, item.relativePath, result.selectedUrl, result.bytes, item));
+			destinations.set(key, item.relativePath);
+			report.downloaded++;
+		} catch (cause) {
+			item.error = cause.message;
+			report.failed++;
 		}
 	}
-	for (const replacement of replacements.sort((a, b) => b.start - a.start)) {
-		markdown = markdown.slice(0, replacement.start) + replacement.text + markdown.slice(replacement.end);
+	// Reserve the paper's budget for readable embedded images before downloading
+	// companion originals. TIFFs never replace a browser-renderable image.
+	let attempted = jobs.length;
+	for (const { index, url: key, original: source, stem } of jobs) {
+		if (!source || invalid.has(key) || index >= limits.maxImages) continue;
+		const item = report.items[index];
+		const originals = report.originals ??= { downloaded: 0, failed: 0, bytes: 0 };
+		try {
+			if (++attempted > limits.maxImages) throw new Error('Paper exceeds the unique image limit.');
+			const result = await retrieve(source, true);
+			item.original = { source, ...await store(stem, result.extension, result) };
+			records.push(await imageRecord(url, item.original.relativePath, source, result.bytes));
+			originals.downloaded++;
+			originals.bytes += item.original.bytes;
+		} catch (cause) {
+			item.original = { source, status: 'failed', error: cause.message };
+			originals.failed++;
+			if (item.relativePath) records.push(await imageRecord(url, item.relativePath.replace(/\.[^.]+$/, '.tif'), source));
+		}
 	}
+	markdown = applyEdits(markdown, imageEdits(images, destinations));
 	if (report.failed) report.status = 'partial';
-	return { markdown, report };
+	return { markdown, report, records };
 }

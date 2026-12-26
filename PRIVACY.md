@@ -7,13 +7,9 @@ does not operate a server that receives your clips or collect usage analytics.
 
 ## What the extension reads
 
-On HTTP and HTTPS pages where Chrome allows site access, a small content script
-sends the current URL to the extension's own background process. It checks for
-saved highlights so they can reappear when you revisit the page. This check
-takes place in the browser, including on pages you never clip.
-
-When you open the clipper, use the reader, highlight content or run a paired
-queue job, the extension can read the page URL, title, selected text, article
+Chrome loads the clipping script when you use the clipper, including when
+its open side panel follows an article tab, or when your paired queue captures
+a paper. The extension can read the page URL, title, selected text, article
 HTML, metadata, formulas and links to images and attachments. A capture can
 include material visible because you are signed in, private page text and query
 parameters in URLs. HTML export and queue capture remove ordinary scripts and
@@ -24,20 +20,19 @@ the document can remain in the snapshot.
 
 | Location | Contents and retention |
 | --- | --- |
-| Chrome extension storage on this device | Saved highlights and their page URLs, page and site metadata, and up to 1,000 recent clipper actions. An action record can include its time, URL, title, vault and note path. Queue pairing credentials are stored locally. |
+| Chrome extension storage on this device | Up to 1,000 recent clipper actions. An action record can include its time, URL, title, vault and note path. Queue pairing credentials are stored locally. Highlights and page URLs saved by older versions can remain on this device. Chrome no longer checks for them on page visits. |
 | Chrome sync storage | Preferences, templates, vault names, property definitions and action counts. Chrome can sync these through your browser account if extension sync is enabled. Text and paths you enter in templates can be part of this data. |
 | Temporary extension session storage | The extension can hold the edited paper and save details while it hands a save to a background tab. Queue task state can also be held during a browser session. |
 | Your files | A save can create Markdown, HTML, images, selected supplements, ZIP files and reports. The extension remembers the default paper folder through a local browser directory handle. A folder chosen for one paper is held only in its save tab. The Archives view reads archive metadata from the folder you authorize. |
 
 ## When data goes to another destination
 
-- **Paper sites and media hosts.** Reader navigation and refreshing highlighted
-  pages can request the source page again. Displaying images, site icons or
-  embedded media can contact their hosts. Saving images or selected supplements
+- **Paper sites and media hosts.** Displaying images, site icons or embedded
+  media can contact their hosts. Saving images or selected supplements
   requests the linked file URL, which may include a signed query string.
   The archive downloader omits browser credentials and the referring page URL.
   Servers receiving a request can see your IP address and the requested resource.
-- **Site-specific extraction.** On supported sites the clipper or reader may
+- **Site-specific extraction.** On supported sites the clipper may
   request content from an external service during extraction. For example,
   extracting an X post can send its URL to X's embed service or its account
   name and post ID to FxTwitter. YouTube and Bilibili can receive video IDs
@@ -52,8 +47,8 @@ the document can remain in the snapshot.
   URLs, titles and capture times to that service in the background. The local
   service uses its own output directory. Manual clipping does not require pairing.
 
-Paper Clipper uses this information to provide its clipping, reading,
-highlighting and saving features. It does not sell user data, use it for
+Paper Clipper uses this information to capture, preview and save papers.
+It does not sell user data, use it for
 advertising or credit decisions, or send paper content to an AI service.
 Paper Clipper uses and transfers information received from Chrome APIs in
 accordance with the Chrome Web Store User Data Policy, including its
@@ -61,8 +56,8 @@ accordance with the Chrome Web Store User Data Policy, including its
 
 ## Your controls and contact
 
-You can restrict site access in Chrome's extension settings and clear a page's
-highlights with the highlighter. **Forget pairing** removes the extension's
+You can restrict site access in Chrome's extension settings.
+**Forget pairing** removes the extension's
 local key. **Reset pairing** also invalidates the old key at the running
 service. Forgetting the default directory releases the saved folder reference.
 Removing the extension clears its local extension storage. Files already saved

@@ -46,9 +46,9 @@ describe('manual export preservation reports', () => {
 		const zip = await createImageArchive(md, 'Synthetic figure study', source, undefined, {}, checks, undefined, links);
 		const files = unzipSync(zip.bytes), zippedMd = files[`${zip.fileName.slice(0, -4)}/paper.md`];
 		expect(strFromU8(zippedMd)).toBe(strFromU8(prepared.files['paper.md']));
-		expect(strFromU8(zippedMd)).toContain('[6b](<images/image-1.png>)');
-		expect(strFromU8(zippedMd)).toContain('[1a](<images/image-2.png>)');
-		expect(strFromU8(zippedMd)).toContain('[Extended Data Fig. 1 Synthetic validation.](<images/image-2.png>)');
+		expect(strFromU8(zippedMd)).toContain('[6b](<images/Fig-6.png>)');
+		expect(strFromU8(zippedMd)).toContain('[1a](<images/Extended-Fig-1.png>)');
+		expect(strFromU8(zippedMd)).toContain('[Extended Data Fig. 1 Synthetic validation.](<images/Extended-Fig-1.png>)');
 		expect(prepared.checks.preservation).toBe('passed-within-scope');
 	});
 	function authorSnapshot(html = cellAuthorYearHtml): ManualExportSnapshot {

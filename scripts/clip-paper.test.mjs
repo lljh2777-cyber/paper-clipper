@@ -191,9 +191,10 @@ test('Nature section preservation checks extraction and final templates before p
 });
 
 test('publisher reference normalization is scoped, preserves labels and is idempotent', () => {
-	const html = '<html><body><p>[<a class="ref-tip" href="#paper.ref001">1</a>]</p><a class="ref-tip" href="https://example.com">Other</a><code><a class="ref-tip" href="#example">2</a></code></body></html>';
+	const html = '<html><body><p>[<a class="ref-tip" href="#paper.ref001">1</a>]</p><a class="ref-tip" href="https://example.com">Other</a><code><a class="ref-tip" href="#example">2</a></code><a class="ref-tip" href="#unrelated">[3]</a></body></html>';
 	const result = normalizePublisherLinks(html, 'https://journals.plos.org/article?id=paper');
 	assert.equal(result.count, 1);
+	assert.match(result.html, /href="#unrelated"/);
 	assert.match(result.html, /href="https:\/\/journals.plos.org\/article\?id=paper#paper.ref001"/);
 	assert.equal(normalizePublisherLinks(result.html, 'https://journals.plos.org/article?id=paper').count, 0);
 	assert.equal(normalizePublisherLinks(html, 'https://example.com').html, html);
@@ -366,6 +367,29 @@ test('nested MathML case tables retain their structure through HTML cleanup and 
 	assert.match(markdown, /x_\{i\}/);
 	assert.match(markdown, /\\leq 0/);
 	assert.match(markdown, /\\end\{cases\}/);
+});
+
+test('PLOS linked bibliography produces local footnotes without consuming area exponents', async () => {
+	const url = 'https://journals.plos.org/plosone/article?id=10.1371/test';
+	const cite = n => '<a class="ref-tip" href="#test.ref00' + n + '">' + n + '</a>';
+	const entry = n => '<li id="ref' + n + '"><span class="order">' + n + '.</span><a class="link-target" id="test.ref00' + n + '"></a>Source number ' + n + '.</li>';
+	const html = fullHtml.replace('<h2>Results</h2><p>', '<h2>Results</h2><p>Authors [' + cite(1) + ', ' + cite(2) + '] mapped 32,400 km<sup>2</sup>. ')
+		.replace('<h2>Methods</h2><p>', '<h2>Methods</h2><p>Area increased 1353.35 km<sup>2</sup> [' + cite(2) + ']. ')
+		.replace('</article>', '<h2>References</h2><ol class="references">' + entry(1) + entry(2) + '</ol></article>');
+	assert.deepEqual(normalizePublisherLinks(html, url), { html, count: 0 });
+	const mixed = normalizePublisherLinks(html.replace('</article>', cite(3) + '</article>'), url);
+	assert.equal(mixed.count, 1);
+	assert.ok(mixed.html.includes(url + '#test.ref003'));
+	const input = path.join(directory, 'plos-local.html');
+	await writeFile(input, html);
+	const config = { ...options('plos-local', '/unused', ['--html', input]), url };
+	const result = await clipPaper(config);
+	assert.equal(result.exitCode, 0);
+	const output = await readFile(config.output, 'utf8');
+	assert.deepEqual([...output.matchAll(/\[\^(\d+)\](?!:)/g)].map(m => m[1]), ['1', '2', '2']);
+	assert.equal(output.match(/km\s*<sup>2<\/sup>/g)?.length, 2);
+	assert.match(output, /\[\^2\]: Source number 2/);
+	assert.doesNotMatch(output, /#test\.ref/);
 });
 
 test('PLOS numeric and Frontiers equation/citation links survive the actual CLI', { timeout: 15000 }, async () => {

@@ -44,6 +44,10 @@ jobs:
         run: npm run test:browser-queue
       - name: Build development extension without cleanup
         run: npm run build:chrome:dev
+      - name: Compare Chrome folder and ZIP saves with the CLI and Skill
+        run: |
+          node --test scripts/paper-parity.test.mjs
+          node scripts/test-paper-parity.mjs
       - name: Verify extension branding and packaged attribution
         run: npm run test:extension-brand
       - name: Install Chromium

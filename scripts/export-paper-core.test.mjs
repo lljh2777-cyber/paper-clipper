@@ -43,7 +43,7 @@ test('dry run validates without creating output', async () => {
 	const output = path.join(directory, 'dry');
 	const result = await exportCore(output, { dryRun: true });
 	assert.equal(result.status, 'would-export');
-	assert.equal(result.sourceFiles, 19);
+	assert.equal(result.sourceFiles, coreFiles.filter(name => name.startsWith('src/') && name.endsWith('.ts')).length);
 	await assert.rejects(stat(output), { code: 'ENOENT' });
 });
 
@@ -53,7 +53,8 @@ test('export contains only allowlisted sources and safe documentation, preservin
 	assert.equal(result.status, 'exported');
 	const manifest = JSON.parse(await readFile(path.join(output, 'core-manifest.json'), 'utf8'));
 	assert.equal(result.files, manifest.files.length + 1);
-	for (const name of ['LICENSE', 'src/api.ts', 'scripts/save-paper.mjs', 'scripts/clip-paper.test.mjs']) {
+	for (const name of ['LICENSE', 'src/api.ts', 'scripts/save-paper.mjs', 'scripts/clip-paper.test.mjs',
+		'scripts/in-app-browser.mjs', 'scripts/in-app-browser.test.mjs', 'scripts/in-app-paper.json', 'docs/in-app-browser.md']) {
 		assert.deepEqual(await readFile(path.join(root, name)), await readFile(path.join(output, name)));
 	}
 	assert.ok(!manifest.files.some(file => /^(?:output|node_modules|dist|assets|\.browser-profile)\//.test(file)));

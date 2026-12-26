@@ -11,8 +11,7 @@ import {
 } from '../managers/template-manager';
 import { updateTemplateList, showTemplateEditor, initializeAddPropertyButton, initializeTemplateValidation } from '../managers/template-ui';
 import { initializeGeneralSettings } from '../managers/general-settings';
-import { showSettingsSection, initializeSidebar } from '../managers/settings-section-ui';
-import { initializeReaderSettings } from '../managers/reader-settings';
+import { showSettingsSection, initializeSidebar, isSettingsSection } from '../managers/settings-section-ui';
 import { initializeAutoSave } from '../utils/auto-save';
 import { handleTemplateDrag, initializeDragAndDrop } from '../utils/drag-and-drop';
 import { exportTemplate, showTemplateImportModal, copyTemplateToClipboard } from '../utils/import-export';
@@ -39,7 +38,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
 	// Apply section from URL params immediately to avoid flash (DOM only, no side effects)
 	const { section: initialSection } = getUrlParameters();
-	const targetSection = (initialSection === 'general' || initialSection === 'properties' || initialSection === 'highlighter' || initialSection === 'reader') ? initialSection : 'general';
+	const targetSection = isSettingsSection(initialSection) ? initialSection : 'general';
 	document.querySelectorAll('.settings-section').forEach(s => s.classList.remove('active'));
 	document.querySelectorAll('#sidebar li[data-section]').forEach(i => i.classList.remove('active'));
 	document.getElementById(`${targetSection}-section`)?.classList.add('active');
@@ -50,7 +49,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 			await translatePage();
 
 			await initializeGeneralSettings();
-			await initializeReaderSettings();
+			if (process.env.PAPER_CLIPPER_READING === 'true') {
+				const reader = require('../managers/reader-settings') as typeof import('../managers/reader-settings');
+				await reader.initializeReaderSettings();
+			}
 			
 			updateTemplateList(await loadTemplates());
 			initializeTemplateListeners();
@@ -189,7 +191,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 	async function handleUrlParameters(): Promise<void> {
 		const { section, templateId } = getUrlParameters();
 
-		if (section === 'general' || section === 'properties' || section === 'highlighter' || section === 'reader') {
+		if (isSettingsSection(section)) {
 			showSettingsSection(section);
 		} else if (templateId) {
 			const template = findTemplateById(templateId);

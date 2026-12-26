@@ -7,7 +7,7 @@ import { buildVariables, addSchemaOrgDataToVariables } from './shared';
 import browser from './browser-polyfill';
 import { debugLog } from './debug';
 import dayjs from 'dayjs';
-import { AnyHighlightData, TextHighlightData, HighlightData, collapseGroupsForExport } from './highlighter';
+import type { AnyHighlightData, TextHighlightData, HighlightData } from './highlighter';
 import { generalSettings } from './storage-utils';
 import {
 	getElementByXPath,
@@ -80,7 +80,7 @@ async function sendExtractRequest(tabId: number): Promise<ContentResponse> {
 	}
 
 	if (response && response.content) {
-		// Ensure highlights are of the correct type
+		if (process.env.PAPER_CLIPPER_READING !== 'true') return { ...response, highlights: [] };
 		if (response.highlights && Array.isArray(response.highlights)) {
 			response.highlights = response.highlights.map((highlight: string | AnyHighlightData) => {
 				if (typeof highlight === 'string') {
@@ -160,14 +160,16 @@ export async function initializePageContent(
 			assertMathPreserved(selection, selectedMarkdown);
 		}
 
-		// Process highlights after getting the base content
-		if (generalSettings.highlighterEnabled && generalSettings.highlightBehavior !== 'no-highlights' && highlights && highlights.length > 0) {
-			content = processHighlights(content, highlights);
+		let highlightText = '';
+		if (process.env.PAPER_CLIPPER_READING === 'true' && highlights?.length) {
+			if (generalSettings.highlighterEnabled && generalSettings.highlightBehavior !== 'no-highlights') {
+				content = processHighlights(content, highlights);
+			}
+			const { collapseGroupsForExport } = require('./highlighter') as typeof import('./highlighter');
+			highlightText = JSON.stringify(collapseGroupsForExport(highlights, c => createMarkdownContent(c, currentUrl)));
 		}
 
 		const markdownBody = createMarkdownContent(content, currentUrl);
-
-		const highlightsData = collapseGroupsForExport(highlights, c => createMarkdownContent(c, currentUrl));
 
 		const noteName = sanitizeFileName(title);
 
@@ -187,7 +189,7 @@ export async function initializePageContent(
 			wordCount,
 			selection: selectedMarkdown,
 			selectionHtml: selectedHtml,
-			highlights: highlights.length > 0 ? JSON.stringify(highlightsData) : '',
+			highlights: highlightText,
 			schemaOrgData,
 			metaTags,
 			extractedContent,

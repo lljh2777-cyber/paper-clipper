@@ -34,11 +34,11 @@ accepted Markdown:
 
 ## Fixes from this round
 
-1. **Missing PLOS and Frontiers links.** Defuddle's cleanup removes fragment links
-   with reference-like classes. Before conversion, the paper wrapper now preserves
-   known `ref-tip` / `ArticleReference` labels and resolves their destinations to
-   the publisher URL. This is narrowly scoped to the observed publisher domains
-   and structures; it does not invent citations or modify unrelated sites.
+1. **PLOS and Frontiers links.** The converter maps PLOS citations with a
+   matching numbered bibliography to local footnotes, leaving numeric units
+   such as km² intact. The audit checks repeated occurrences against defined
+   notes. Unmatched PLOS fragments and Frontiers `ArticleReference` links
+   retain their publisher URLs.
 2. **Missing Frontiers formulas in server HTML.** Equation links pointed to absent
    `e<number>` elements while formulas were empty spans. The source inspector now
    fails that known structure and lets automatic mode try a browser. Local HTML
@@ -62,6 +62,13 @@ manifest contains exactly two literal, one-occurrence reference replacements
 with reasons. It never rewrites the manual file, applies blanket unescaping,
 or automatically accepts a new baseline.
 
+The three manual comparisons also declare a `springerLayout` in the manifest.
+The runner uses the saved source HTML to derive the expected placement of seven
+Hi-C figure labels without the full-size controls, ten DeepMet extended figures
+and 18 supplementary links across Hi-C, DeepMet and Novae. Each original block
+must occur once in the manual reference. The expected layout includes the exact
+image addresses and download targets. The comparison still covers the full body.
+
 ## Reproduce locally
 
 From the repository root:
@@ -77,10 +84,12 @@ a live fetch, starts a browser, replaces an accepted file, deletes sources, or
 updates its own expected results. It exits `1` if any assertion or input fails,
 and `0` only when every case meets its declared acceptance level.
 
-The manifest is `scripts/fixtures/paper-acceptance.json`. It references local
-captures and manual files; the default manifest is intentionally not a clean-clone
-CI test. Missing captures fail visibly instead of being skipped. Capture reports
-contain absolute HTML paths, so moving the workspace requires updating those
+The default manifest in `scripts/fixtures/paper-acceptance.json` uses private
+inputs that are absent from a clean checkout. Keep manual Markdown references
+and the original HTML/JSON export pair together in the Git-ignored
+`scripts/fixtures/local/` directory. Preserve both export filenames. The other
+captures and reports live under `output/browser-fetch/`. Missing inputs fail the
+run. Capture reports contain absolute HTML paths, so moving the workspace requires updating those
 paths or making new captures. To use another local sample set:
 
 ```powershell

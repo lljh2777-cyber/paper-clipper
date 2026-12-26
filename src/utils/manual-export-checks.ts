@@ -1,7 +1,11 @@
 import { fromMarkdown } from 'mdast-util-from-markdown';
-import type { Root, RootContent, Definition } from 'mdast';
+import type { Root, RootContent } from 'mdast';
+import { bodyOnly, indexMarkdown, descendants as walk } from './markdown-images.mjs';
 import { checkMathPreservation } from './paper-math.mjs';
+import { inspectContent } from './paper-integrity.mjs';
 import { cellCitation, cellCaptionForCheck } from './cell-citations.mjs';
+import { springerNatureHost, springerReferenceOrdinals, springerCaptionForCheck } from './publisher-rules.mjs';
+import { plosBibliography, plosReferenceText } from './plos-citations.mjs';
 import { ManualCheck as Check, ManualChecks as Checks, ManualExportChecks, ManualExportCheckContext,
 	manualCheckLimitations, markdownSha256, unassessedManualExportChecks } from './manual-export-report';
 
@@ -12,25 +16,19 @@ export interface ManualExportSnapshot {
 	templateMarkdown: string;
 }
 
-const bodyOnly = (value: string) => value.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '');
 const canonical = (value: string) => value.replace(/\[\^(\d+)\]/g, '$1').replace(/\s+/g, '');
 function text(node: Root | RootContent): string {
 	if (node.type === 'text') return node.value;
 	if (['code', 'inlineCode', 'html', 'image', 'imageReference', 'definition'].includes(node.type)) return '';
 	return 'children' in node ? node.children.map(child => text(child as RootContent)).join('') : '';
 }
-function walk(node: Root | RootContent): RootContent[] {
-	return 'children' in node ? node.children.flatMap(child => [child as RootContent, ...walk(child as RootContent)]) : [];
-}
 function absolute(value: string, source: string): string {
 	try { return new URL(value, source).href; } catch { return ''; }
 }
 function markdownView(markdown: string, source: string) {
-	const body = bodyOnly(markdown).replace(/\r\n?/g, '\n');
-	const tree = fromMarkdown(body);
-	const nodes = walk(tree);
-	const definitions = new Map<string, Definition>();
-	for (const node of nodes) if (node.type === 'definition') definitions.set(node.identifier, node);
+	const normalized = markdown.replace(/\r\n?/g, '\n');
+	const { tree, definitions, frontmatter } = indexMarkdown(normalized);
+	const body = normalized.slice(frontmatter.length);
 	const targetUrl = (node: RootContent) => {
 		const target = node.type === 'link' || node.type === 'image' ? node :
 			node.type === 'linkReference' || node.type === 'imageReference' ? definitions.get(node.identifier) : undefined;
@@ -79,59 +77,16 @@ function hasLinks(element: Element, block: ReturnType<typeof markdownView>['bloc
 }
 
 function checkPlosBibliography(document: Document, view: ReturnType<typeof markdownView>): Check {
-	const entries = Array.from(document.querySelectorAll('ol.references > li'));
-	return checked('plos-numbered-bibliography-text-v1', entries.map((entry, index) => {
-		const number = entry.querySelector(':scope > span.order')?.textContent?.trim().match(/^(\d+)\.$/)?.[1];
+	return checked('plos-numbered-bibliography-text-v1', plosBibliography(document).map(({ entry, number, href }, index) => {
 		const id = entry.id || `reference-${index + 1}`;
-		const citation = entry.cloneNode(true) as Element;
-		citation.querySelectorAll(':scope > span.order, :scope > ul.reflinks, :scope > ul.find-nolinks').forEach(node => node.remove());
-		const expected = canonical(citation.textContent ?? '');
-		if (!number || !expected || !entry.querySelector(':scope > a.link-target[id]')) {
+		const expected = canonical(plosReferenceText(entry));
+		if (!number || !expected || !href) {
 			return { id, reason: 'unsupported-bibliography-structure', notCovered: true };
 		}
 		const definitions = view.footnotes.get(number);
 		return definitions?.length === 1 && definitions[0].text.startsWith(expected)
 			? { id } : { id, reason: 'missing-changed-or-duplicate-definition' };
 	}));
-}
-
-const springerNatureHost = /(^|\.)nature\.com$|^link\.springer\.com$|(^|\.)biomedcentral\.com$/;
-
-function springerReferenceOrdinals(document: Document): Map<string, string> {
-	const map = new Map<string, string>();
-	let index = 0;
-	for (const li of Array.from(document.querySelectorAll('.c-article-references > li'))) {
-		index++;
-		const id = li.id || Array.from(li.children).find(child => child.tagName === 'P' && /^ref-CR\d+$/.test(child.id))?.id;
-		if (id) map.set(id, String(index));
-	}
-	return map;
-}
-
-function springerCaptionForCheck(paragraph: Element, refMap = new Map<string, string>()): Element {
-	const copy = paragraph.cloneNode(true) as Element;
-	const delimiters: ReadonlyArray<readonly [string, string, string]> = [
-		['\\(', '\\)', '$'],
-		['\\[', '\\]', '$$'],
-		['$$', '$$', '$$'],
-	];
-	for (const element of Array.from(copy.querySelectorAll('.mathjax-tex'))) {
-		if (element.children.length || element.closest('pre, code, script, style, textarea, math')) continue;
-		const value = (element.textContent ?? '').trim();
-		const delimiter = delimiters.find(([start, end]) => value.startsWith(start) && value.endsWith(end));
-		if (!delimiter) continue;
-		const latex = value.slice(delimiter[0].length, -delimiter[1].length).trim();
-		if (latex) element.textContent = `${delimiter[2]}${latex}${delimiter[2]}`;
-	}
-	for (const link of Array.from(copy.querySelectorAll('a[data-test="citation-ref"][href*="#ref-CR"]'))) {
-		const match = link.getAttribute('href')?.match(/#(ref-CR(\d+))$/);
-		const label = link.textContent?.trim() ?? '';
-		if (match && label !== match[2] && /^\d{4}[a-z]?$/.test(label)) {
-			link.before(copy.ownerDocument.createTextNode(label));
-			link.textContent = refMap.get(match[1]) ?? match[2];
-		}
-	}
-	return copy;
 }
 
 function paragraphText(block: ReturnType<typeof markdownView>['blocks'][number]): string {
@@ -284,5 +239,7 @@ export function checkManualExport(snapshot: ManualExportSnapshot | undefined, ou
 }
 
 export async function prepareManualExportChecks(snapshot: ManualExportSnapshot | undefined, markdown: string, skippedImages?: ReadonlySet<string>): Promise<ManualExportCheckContext> {
-	return { inputSha256: await markdownSha256(markdown), report: checkManualExport(snapshot, bodyOnly(markdown), skippedImages) };
+	const report = checkManualExport(snapshot, bodyOnly(markdown), skippedImages);
+	return { inputSha256: await markdownSha256(markdown), report,
+		content: snapshot && inspectContent(snapshot.document, snapshot.source, markdown, report) };
 }

@@ -1,5 +1,44 @@
 # Local image attachments
 
+## Verify an archive or restore missing images
+
+Each accepted conversion records a snapshot in `paper.md.report.json` under
+`integrity`. Open `integrityPath` for the offline HTML panel. CLI folder
+archives also carry `integrity.html` next to `paper.md`. The current
+files can be checked without a browser or another conversion.
+
+```powershell
+npm run paper:check -- "papers/example/paper.md"
+npm run paper:check -- "papers/example" --repair-images
+node scripts/check-paper.mjs "papers/example" --json
+```
+
+Supply a converted Markdown file, a Vault note or its directory, or an
+unpacked CLI/Chrome paper directory. Keep the adjacent report and image
+folder. Chrome stores public recovery addresses separately in
+`image-report.json`. Extract ZIPs before checking. Archives predating the
+inventory need a new save for this feature.
+
+The default check is offline. It compares the Markdown hash, actual image
+links, file sizes and SHA-256 digests. The panel shows captured content
+checks only while the note matches. It shows citation, bibliography, section,
+figure, caption and DOI counts when the source permits comparison. A changed
+note, fallback size or missing file can need review even when other checks pass.
+Coverage is limited to recognizable structures. The image storage total
+counts verified files once. The width range covers measurable display images.
+
+`--repair-images` requests only missing, referenced files and matching TIFF
+companions from supported public publisher routes. It uses the selected
+resolution, preserves existing files and rechecks the result. A TIFF missing
+at save time has no original digest, so its format is checked instead. An
+unavailable or signed-only source, an altered file, and a remote link left
+by an incomplete conversion require review. The original reports remain
+snapshots. Existing translations and notes are never rewritten.
+
+Exit codes are 0 for no detected issues, 2 for review and 1 for a command or
+inventory error. JSON consumers should inspect `status` for `unchecked` and
+compare `missing`, `repairable`, `restored` and `conflicts`.
+
 Add `--download-assets` to the unified command to save paper images beside the
 Markdown and replace their embedded URLs with portable relative paths. Without
 this flag, existing behavior is unchanged: HTML imports make no network requests
@@ -19,19 +58,59 @@ but **image downloads do use the network**. No browser cookies, authorization
 headers or login profiles are read or transferred. Images requiring authentication
 may therefore fail even when the captured article contains full text.
 
+## Image quality
+
+Choose **Images** in the Chrome editor for folder and ZIP exports. The
+extension remembers the selection. CLI and Skill calls use an independent
+per-save setting. For example, this saves the larger images without TIFFs.
+
+```sh
+node scripts/clip.mjs "<URL or exported HTML>" --download-assets --image-quality hd
+```
+
+| Mode | Display image | Extra files |
+| --- | --- | --- |
+| `standard` | Image already embedded by the Markdown converter | None |
+| `hd` | Prefer a verified larger source with fallback to the embedded image | None |
+| `hd-original` (default) | Same display choice as HD | Matching original TIFFs when declared |
+
+The in-app receiver downloads by default. Other CLI commands require
+`--download-assets` with `--image-quality`. A standard image may already
+be full size. The downloader never resizes or synthesizes pixels.
+
+| Source | How an HD candidate is selected |
+| --- | --- |
+| PLOS | Match the article and figure DOI to the PNG, preview and TIFF links in the [figure block](#plos-figures). |
+| Nature and Springer | Use the Springer Nature CDN full-size variant for recognized `lwNNN` and `mNNN` paths. |
+| Frontiers | Validate the article ID and extract the original figure URL from the responsive IPX path. |
+| ScienceDirect (Elsevier) | Match the article PII and figure name to a declared Elsevier CDN asset. |
+| Science and Wiley Online Library | Match figure assets on the article host using enlargement links, image attributes or larger responsive candidates. |
+| PubMed Central | Check the article's figure files and NCBI blob links for matching variants. |
+| Cell, bioRxiv and medRxiv | Use validated viewer or large-figure links supplied by the page. |
+
+The converter keeps the embedded URL when it cannot establish a match.
+Publishers vary by journal and article. A selected mode records the request,
+and the per-image report records what was saved. A separate TIFF requires
+an explicit matching source and a valid TIFF response. Identical pixel
+dimensions in the TIFF and display copy are possible.
+
 ## Output and preservation
 
 For `paper.md`, attachments go into a new sibling directory such as
-`paper.assets-Ab12Cd/image-001.png`. Long paper basenames are shortened for the
+`paper.assets-Ab12Cd/Fig-1.png`. Long paper basenames are shortened for the
 directory prefix. Keep the Markdown and its attachment directory together when
 moving them, including when copying into an Obsidian Vault.
 
+The CLI, Skill and extension use the PLOS figure DOI or an explicit number in
+the image alt text to name files such as `Fig-3.png`, `Table-S2.png` or
+`Extended-Fig-1.jpg`. Different URLs with the same label get a numeric suffix
+such as `Fig-3-2.png`. Unnumbered or conflicting labels retain sequential
+names. Existing archives are left alone.
+
 The downloader runs only after the paper body passes existing content checks.
 Within a paper, repeated image URLs share one attachment; ordinary links to the
-same URL remain unchanged. Downloads prefer Nature CDN `/full/` images and Cell
-large-image URLs explicitly declared in the captured HTML. Cell asset IDs are
-never guessed; unrelated publishers retain the converter's existing selection.
-One failed preferred request falls back to the original URL, with the selection
+same URL remain unchanged. HD downloads use the publisher rules above.
+A failed preferred request falls back to the embedded URL, with the selection
 recorded in `assets.items[].selection` (`preferred`, `original-fallback`, or
 `original`). Signed URLs stay intact; unfamiliar Nature query parameters are
 not rewritten. Image formulas remain images,
@@ -43,8 +122,9 @@ own `srcset` so the reader uses the saved source.
 
 Supported downloadable types are PNG, JPEG, GIF, WebP and AVIF, with both MIME
 and file-signature checks. SVG, data/blob URLs, local-file URLs and other formats
-are retained with an unresolved-image report. This is not an HTML page archiver:
-CSS backgrounds, `picture/source` alternatives, video, PDFs, supplementary files
+are retained with an unresolved-image report. PLOS TIFF originals are stored
+separately from display images. This is not an HTML page archiver:
+CSS backgrounds, unused responsive alternatives, video, PDFs, supplementary files
 and external links are not downloaded. `assets.status: complete` refers to the
 detected Markdown images and HTML `img src` values, not every possible page resource.
 
@@ -68,6 +148,7 @@ image syntax/URL stays intact; successful images use local relative paths.
 The terminal prints downloaded/unresolved totals. Each paper, batch and unified
 item includes `assets` when the flag was used:
 
+- `quality` records the selected image mode.
 - `status`: `complete` or `partial`.
 - `occurrences`: embedded image uses, including repeats.
 - `downloaded` / `failed`: unique source totals; `bytes`: saved image bytes.
@@ -94,11 +175,38 @@ to the connection. Publisher-provided filenames are never used for local paths.
 These checks do not authenticate a publisher or prove that a decoded image is
 scientifically correct.
 
-The same source-selection rules are used by the extension's ZIP and default
-directory downloads. Those bundles record attempted upgrades in `image-report.json`.
+The extension's ZIP and directory downloads share these publisher rules.
+Those bundles record the selected mode in `checks.json` under `images.quality`
+and image selections in `image-report.json` when applicable.
+In the full repository, `docs/manual-image-archive.md` covers the extension's
+handling of local figure links and download warnings.
 Source selection is not proof that every publisher exposes a higher-resolution
 image or that every preferred request succeeds. Existing notes and attachments
 are not upgraded in place.
+
+## PLOS figures
+
+The Codex Skill and the local CLI with `--download-assets` use the links in
+each PLOS figure block. The display order is large PNG, linked medium preview,
+then inline image. The page, journal endpoint and figure DOI must match.
+The extraction copy omits duplicate carousel thumbnails, the matching
+medium-preview wrapper and the PNG/TIFF download menu. The original HTML
+still supplies the download URLs. A numbered caption links its figure label
+to the matching DOI. A separate legend keeps its panel text and formatting.
+Unique slides, equation bitmaps and unrelated links stay in the document.
+
+When PLOS offers a TIFF original, `hd-original` also saves its unmodified
+bytes next to the PNG under the same stem, such as `Fig-1.tif`. Each pair
+is saved once and follows the paper through both archive layouts. Display
+images get priority within the shared file count and byte limits. A missing
+TIFF leaves the display image usable.
+
+- `assets.items[].displaySize` records `large`, `medium` or `inline`. PNG
+  records include pixel width and height. A medium retry uses `medium-fallback`.
+- `assets.originals` counts downloaded and failed TIFFs and their bytes.
+  `assets.items[].original` records the file or error. `assets.bytes` includes
+  both formats. The main download counts and status describe embedded images.
+- The Skill enables this by default. `--no-assets` skips both formats.
 
 ## Verification
 

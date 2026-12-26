@@ -48,6 +48,10 @@ test('installs exactly the instruction/UI/config files; installed runtime works 
 	assert.equal(result.status, 'resolved');
 	assert.equal(result.saved, false);
 	assert.equal(result.resolution.selected.doi, '10.1234/skill-fixture');
+	const receiver = path.join(runtime.repositoryRoot, 'scripts/in-app-browser.mjs');
+	const { stdout: browserHelp } = await exec(runtime.nodeExecutable, [receiver, '--help'], { cwd: directory });
+	assert.match(browserHelp, /--no-assets/);
+	assert.match(browserHelp, /--vault/);
 	const queueEntry = path.join(runtime.repositoryRoot, 'scripts/browser-queue.mjs');
 	const { stdout: queueHelp } = await exec(runtime.nodeExecutable, [queueEntry, '--help'], { cwd: directory });
 	assert.match(queueHelp, /--download-assets/);

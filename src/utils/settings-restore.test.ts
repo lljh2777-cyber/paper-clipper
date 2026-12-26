@@ -3,7 +3,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { compressToUTF16 } from 'lz-string';
 import { importAllSettingsFromJson } from './import-export';
 import { loadTemplates } from '../managers/template-manager';
-import { loadSettings } from './storage-utils';
+import { addPropertyType } from '../managers/property-types-manager';
+import { loadSettings, saveSettings } from './storage-utils';
 
 const sync = vi.hoisted(() => ({ get: vi.fn(), set: vi.fn(), remove: vi.fn() }));
 vi.mock('./browser-polyfill', () => ({ default: { storage: { sync } } }));
@@ -31,6 +32,41 @@ afterEach(() => {
 	vi.clearAllMocks();
 	vi.unstubAllGlobals();
 	Reflect.deleteProperty(navigator, 'locks');
+});
+
+it('opens legacy reader preferences in the popup without overwriting reading data or save choices', async () => {
+	const legacy = { reader_settings: { fontSize: 22 }, highlighter_settings: { highlighterEnabled: true } };
+	Object.assign(stored, legacy, {
+		general_settings: { openBehavior: 'reader', saveBehavior: 'saveImageArchive' },
+		paperImageQuality: 'hd'
+	});
+	expect(await loadSettings()).toMatchObject({ openBehavior: 'popup', saveBehavior: 'saveImageArchive', paperImageQuality: 'hd' });
+	await saveSettings({ showMoreActionsButton: true });
+	expect(stored).toMatchObject({ ...legacy, general_settings: { openBehavior: 'popup', saveBehavior: 'saveImageArchive' }, paperImageQuality: 'hd' });
+	for (const [openBehavior, expected] of [[true, 'embedded'], [false, 'popup'], ['embedded', 'embedded']]) {
+		stored.general_settings = { openBehavior };
+		expect((await loadSettings()).openBehavior).toBe(expected);
+	}
+});
+
+it('restores a missing property definition from the saved template without replacing configured types', async () => {
+	stored.property_types = [{ name: 'published', type: 'datetime' }];
+	stored.template_old = [compressToUTF16(JSON.stringify({
+		...template('old'),
+		properties: [{ name: 'Year', type: 'number', value: '2024' }, { name: 'published', type: 'date', value: '{{published}}' }]
+	}))];
+	await loadSettings();
+	await loadTemplates();
+	expect(addPropertyType).toHaveBeenCalledExactlyOnceWith('Year', 'number', '');
+});
+
+it('remembers the selected image quality and recovers from an unknown stored mode', async () => {
+	for (const paperImageQuality of ['standard', 'hd', 'hd-original']) {
+		stored = { paperImageQuality };
+		expect((await loadSettings()).paperImageQuality).toBe(paperImageQuality);
+	}
+	stored = { paperImageQuality: 'invalid' };
+	expect((await loadSettings()).paperImageQuality).toBe('hd-original');
 });
 
 it('defaults to the paper directory on new and retired settings and preserves current choices', async () => {

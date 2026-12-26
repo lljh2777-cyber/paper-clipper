@@ -1,5 +1,6 @@
 import { createIcons, Search, RefreshCw, FolderOpen, Copy, Check, AlertTriangle } from 'lucide';
 import { getPaperDirectory } from '../utils/paper-directory';
+import { libraryIntegrity } from '../utils/library-integrity';
 import { readArchiveCatalog, searchArchives, type ArchiveCatalog, type ArchiveFilter, type ReadableDirectory } from '../utils/paper-library';
 import { getMessage, setupLanguageAndDirection, translatePage } from '../utils/i18n';
 
@@ -75,7 +76,7 @@ function render() {
 			meta.append(doiGroup);
 		}
 		const folder = document.createElement('p'); folder.className = 'archive-folder'; folder.textContent = `${directory!.name}/${entry.folder}`;
-		row.append(meta, folder); fragment.append(row);
+		row.append(meta, folder, libraryIntegrity(directory!, entry.folder)); fragment.append(row);
 	}
 	results.append(fragment); more.hidden = filtered.length <= visible;
 	createIcons({ icons: { Search, RefreshCw, FolderOpen, Copy, Check, AlertTriangle } });
@@ -122,7 +123,7 @@ async function initialize() {
 	refresh.addEventListener('click', () => { void scan(); });
 	choose.addEventListener('click', () => { void scan('choose'); });
 	authorize.addEventListener('click', () => { void scan('authorize'); });
-	// Reuse the saved handle, but never request write access or change the default.
+	// Initial scan uses read access only and never changes the default directory.
 	directory = await getPaperDirectory() as unknown as ReadableDirectory | undefined;
 	await scan();
 }

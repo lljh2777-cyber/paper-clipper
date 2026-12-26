@@ -1,4 +1,4 @@
-import { Template, Property, PropertyType } from '../types/types';
+import { PROPERTY_TYPES, Template, Property, PropertyType } from '../types/types';
 import { compressToUTF16, decompressFromUTF16 } from 'lz-string';
 import browser from '../utils/browser-polyfill';
 import { generalSettings } from '../utils/storage-utils';
@@ -213,7 +213,7 @@ async function updateGlobalPropertyTypes(templates: Template[]): Promise<void> {
 				const defaultType = defaultTypes[property.name] || { type: 'text', defaultValue: '' };
 				newTypes.push({ 
 					name: property.name, 
-					type: defaultType.type,
+					type: property.type && PROPERTY_TYPES.includes(property.type) ? property.type : defaultType.type,
 					defaultValue: defaultType.defaultValue
 				});
 				existingTypes.add(property.name);

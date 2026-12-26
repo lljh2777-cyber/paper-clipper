@@ -5,10 +5,12 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import { parseHTML } from 'linkedom';
-import { collectImageSources } from '../src/utils/image-sources.mjs';
-import { MathMLToLaTeX } from 'mathml-to-latex';
+import { normalizePublisherMarkup } from '../src/utils/publisher-rules.mjs';
+export { plosReferenceTargets } from '../src/utils/plos-citations.mjs';
 import { browserFlags, fetchPage, resolveBrowserOptions } from './fetch-page.mjs';
-import { localizeImages } from './paper-assets.mjs';
+import { localizeImages, parseImageQuality } from './paper-assets.mjs';
+import { createIntegrity, inspectContent } from '../src/utils/paper-integrity.mjs';
+import { integrityHtml, printIntegrity } from './check-paper.mjs';
 import { assessPaper, bodyCheckVersion, inspectHtml, qualitySummary, qualityVersion, reviewSectionRule, withOutputQuality } from './paper-validation.mjs';
 import { sourceSectionsVersion } from './paper-sections.mjs';
 
@@ -27,6 +29,7 @@ const usage = `Usage: node scripts/clip-paper.mjs <url> -o <paper.md> [options]
       --fetch <mode>          auto, http, or browser (default: auto)
       --html <path>           Read saved HTML (no page fetch/browser)
       --download-assets      Download image attachments; enables image network requests
+      --image-quality <mode>  standard, hd, or hd-original (default) with --download-assets
       --min-words <count>     Minimum main-section prose words (default: 1000)
       --require-section <h>  Required nonempty section; repeat for multiple headings
       --overwrite            Replace existing output only after checks pass
@@ -58,6 +61,7 @@ export function parseOptions(args) {
 			'require-section': { type: 'string', multiple: true, default: [] },
 			overwrite: { type: 'boolean', default: false },
 			'download-assets': { type: 'boolean', default: false },
+			'image-quality': { type: 'string' },
 			help: { type: 'boolean', short: 'h' },
 		},
 	});
@@ -86,92 +90,23 @@ export function parseOptions(args) {
 		...resolveBrowserOptions(values), url: url.href, output, htmlPath, template, minWords, requiredSections,
 		mode: values.html ? 'file' : needsBrowser ? 'browser' : values.fetch,
 		overwrite: values.overwrite, downloadAssets: values['download-assets'],
+		imageQuality: parseImageQuality(values),
 	};
 }
 
-export function normalizeMathJaxTex(html) {
-	const { document } = parseHTML(html);
-	let count = 0;
-	for (const element of document.querySelectorAll('.mathjax-tex')) {
-		if (element.children.length || element.closest('pre, code, script, style, textarea, math')) continue;
-		const text = element.textContent.trim();
-		const delimiters = [['\\(', '\\)', 'inline'], ['\\[', '\\]', 'block'], ['$$', '$$', 'block']];
-		const delimiter = delimiters.find(([start, end]) => text.startsWith(start) && text.endsWith(end));
-		if (!delimiter) continue;
-		const [start, end, display] = delimiter;
-		const latex = text.slice(start.length, -end.length).trim();
-		if (!latex) continue;
-		// Static exports omit the library script that normally enables Defuddle's
-		// raw-TeX detection. Mark only explicitly labelled publisher math as MathML.
-		const math = document.createElement('math');
-		math.setAttribute('xmlns', 'http://www.w3.org/1998/Math/MathML');
-		math.setAttribute('display', display);
-		math.setAttribute('data-latex', latex);
-		math.textContent = latex;
-		element.replaceChildren(math);
-		count++;
-	}
-	return { html: count ? document.toString() : html, count };
+// Keep the individual HTML adapters available to callers that audit a single rule.
+function normalizeHtml(html, only, url) {
+	const { document, normalizations, mathMLCount } = normalizePublisherMarkup(parseHTML(html).document, url, { inPlace: true, only });
+	const count = only === 'mathML' ? mathMLCount : normalizations[only] ?? 0;
+	return { html: count ? document.toString() : html, count, ...(only === 'mathML' ? {
+		ellipses: normalizations.mathMLEllipses ?? 0, nestedTables: normalizations.mathMLTables ?? 0,
+	} : {}) };
 }
 
-export function normalizePublisherLinks(html, url) {
-	const host = new URL(url).hostname;
-	const selector = host === 'journals.plos.org' ? 'a.ref-tip' : /(^|\.)frontiersin\.org$/.test(host) ? 'a.ArticleReference' : null;
-	if (!selector) return { html, count: 0 };
-	const { document } = parseHTML(html);
-	let count = 0;
-	for (const link of document.querySelectorAll(selector)) {
-		const href = link.getAttribute('href');
-		if (!href?.startsWith('#') || href.length === 1 || !link.textContent.trim() || link.closest('pre, code')) continue;
-		// Defuddle removes fragment links whose class contains "ref". Preserve the
-		// publisher's visible label and original destination without inventing notes.
-		link.setAttribute('href', new URL(href, url).href);
-		link.classList.remove('ref-tip', 'ArticleReference');
-		count++;
-	}
-	return { html: count ? document.toString() : html, count };
-}
-
-export function normalizeMathMLForReader(html) {
-	const { document } = parseHTML(html);
-	let count = 0;
-	let ellipses = 0;
-	let nestedTables = 0;
-	for (const math of document.querySelectorAll('math')) {
-		if (math.closest('pre, code, script, style, textarea') || math.hasAttribute('data-latex') ||
-			math.hasAttribute('alttext') || math.hasAttribute('data-math') ||
-			math.querySelector('annotation, mlabeledtr') ||
-			math.parentElement?.querySelector('script[type^="math/tex"]')) continue;
-		const dots = [...math.querySelectorAll('mo')].filter(node => node.textContent.trim() === '\u22ef');
-		const nested = math.querySelector('mtable mtable');
-		if ((!dots.length && !nested) || math.textContent.includes('\u2026')) continue;
-		// The existing converter emits unsupported \\hdots for U+22EF. Keep the
-		// original MathML and supply equivalent TeX only when every alias is accounted for.
-		// Pre-convert nested tables before HTML cleanup can flatten their structure.
-		const latex = MathMLToLaTeX.convert(math.outerHTML);
-		const aliases = [...latex.matchAll(/\\hdots(?![a-zA-Z])/g)];
-		if (aliases.length !== dots.length) continue;
-		math.setAttribute('data-latex', latex.replace(/\\hdots(?![a-zA-Z])/g, '\\cdots'));
-		count++;
-		if (dots.length) ellipses++;
-		if (nested) nestedTables++;
-	}
-	return { html: count ? document.toString() : html, count, ellipses, nestedTables };
-}
-
-export function normalizePublisherFigures(html, url) {
-	if (!/(^|\.)frontiersin\.org$/.test(new URL(url).hostname)) return { html, count: 0 };
-	const { document } = parseHTML(html);
-	let count = 0;
-	for (const button of document.querySelectorAll('.ArticleFigure button.ArticleFigure__figureButton')) {
-		if (!button.querySelector('figure')) continue;
-		// The publisher wraps the figure AND caption in its lightbox button.
-		// Unwrap only this content button before Defuddle removes UI controls.
-		button.replaceWith(...button.childNodes);
-		count++;
-	}
-	return { html: count ? document.toString() : html, count };
-}
+export const normalizeMathJaxTex = html => normalizeHtml(html, 'mathJaxTex');
+export const normalizeMathMLForReader = html => normalizeHtml(html, 'mathML');
+export const normalizePublisherLinks = (html, url) => normalizeHtml(html, 'publisherLinks', url);
+export const normalizePublisherFigures = (html, url) => normalizeHtml(html, 'publisherFigures', url);
 
 async function fetchHttp(url, timeout) {
 	const response = await fetch(url, {
@@ -292,20 +227,13 @@ export async function clipPaper(options) {
 			await writeFile(attempt.html, captured.html, 'utf8');
 			const page = inspectHtml(captured.html, attempt.url);
 			attempt.contentUrl = page.contentUrl;
-			const prepared = normalizeMathJaxTex(captured.html);
-			const mathML = normalizeMathMLForReader(prepared.html);
-			const links = normalizePublisherLinks(mathML.html, attempt.contentUrl);
-			const figures = normalizePublisherFigures(links.html, attempt.contentUrl);
+			const { document } = parseHTML(captured.html);
+			const prepared = normalizePublisherMarkup(document, attempt.contentUrl);
 			let conversionHtml = attempt.html;
-			if (prepared.count || mathML.count || links.count || figures.count) {
+			if (prepared.document !== document) {
 				attempt.preparedHtml = path.join(directory, `${mode}.prepared.html`);
-				attempt.normalizations = {};
-				if (prepared.count) attempt.normalizations.mathJaxTex = prepared.count;
-				if (mathML.ellipses) attempt.normalizations.mathMLEllipses = mathML.ellipses;
-				if (mathML.nestedTables) attempt.normalizations.mathMLTables = mathML.nestedTables;
-				if (links.count) attempt.normalizations.publisherLinks = links.count;
-				if (figures.count) attempt.normalizations.publisherFigures = figures.count;
-				await writeFile(attempt.preparedHtml, figures.html, 'utf8');
+				attempt.normalizations = prepared.normalizations;
+				await writeFile(attempt.preparedHtml, prepared.document.toString(), 'utf8');
 				conversionHtml = attempt.preparedHtml;
 			}
 			const extracted = await convert(conversionHtml, attempt.contentUrl, defaultTemplate, options.timeout);
@@ -331,14 +259,21 @@ export async function clipPaper(options) {
 				console.error(`Content check failed: ${outputFailures.join(', ')} (custom template output).`);
 				break;
 			}
+			let records = [];
 			if (options.downloadAssets) {
 				console.error('Downloading image attachments (without browser credentials)...');
-				const imageSources = collectImageSources(parseHTML(captured.html).document, attempt.contentUrl);
-				const assets = await localizeImages(markdown, { output: options.output, url: attempt.contentUrl, timeout: options.timeout, imageSources });
+				const assets = await localizeImages(markdown, { output: options.output, url: attempt.contentUrl, timeout: options.timeout, imageQuality: options.imageQuality, document });
 				markdown = assets.markdown;
 				report.assets = assets.report;
+				records = assets.records;
 				console.error(`Images: ${report.assets.downloaded} downloaded, ${report.assets.failed} unresolved.`);
+				const originals = report.assets.originals;
+				if (originals) console.error(`TIFF originals: ${originals.downloaded} downloaded, ${originals.failed} unavailable.`);
 			}
+			report.integrity = await createIntegrity(attempt.contentUrl, report.assets?.quality ?? 'links',
+				inspectContent(document, attempt.contentUrl, markdown, attempt.quality), markdown, records);
+			report.integrityPath = path.join(directory, 'integrity.html');
+			await writeFile(report.integrityPath, integrityHtml(report.integrity), { flag: 'wx' });
 			const candidate = path.join(directory, 'accepted.md');
 			await writeFile(candidate, markdown, 'utf8');
 			attempt.status = report.status = 'passed-checks';
@@ -381,6 +316,10 @@ export async function main(args = process.argv.slice(2)) {
 	console.error(qualitySummary(report.attempts.findLast(attempt => attempt.quality)?.quality));
 	if (report.outputWritten) console.error(`Markdown: ${options.output}\nBasic checks passed; this is not a guarantee of full-text completeness.`);
 	else console.error(report.error ?? 'No new Markdown published. Inspect the retained diagnostics.');
+	if (report.integrity) {
+		printIntegrity(report.integrity, console.error);
+		console.error('  ' + report.integrityPath);
+	}
 	if (report.assets?.failed) console.error('Warning: some images remain remote/unresolved. This paper is not fully offline; see report.assets.items.');
 	return exitCode;
 }

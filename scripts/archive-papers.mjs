@@ -4,8 +4,11 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { parseDocument, stringify } from 'yaml';
-import { collectImages, imageExtension } from './paper-assets.mjs';
+import { collectImages, imageAttachments, imageExtension } from './paper-assets.mjs';
+import { createIntegrity } from '../src/utils/paper-integrity.mjs';
+import { integrityHtml } from './check-paper.mjs';
 import { canonicalUrl, normalizeDoi, paperMetadata } from './paper-metadata.mjs';
+import { paperFolderName } from '../src/utils/paper-identity.mjs';
 import { archiveRequirements, assessPaper, inspectHtml, qualitySummary, withOutputQuality } from './paper-validation.mjs';
 
 const maxDocument = 30 * 1024 * 1024;
@@ -179,12 +182,9 @@ function filename(metadata) {
 	return `${metadata.year ?? 'undated'} ${title}.md`;
 }
 
-const safeComponent = (value, length) => String(value ?? '').normalize('NFC').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
-	.replace(/\s+/g, '_').slice(0, length).replace(/[. _]+$/g, '') || 'paper';
-
 function folderArchiveName(metadata, id) {
-	const year = String(metadata.year ?? metadata.publication_date?.match(/^\d{4}/)?.[0] ?? 'unknown');
-	return `${year}_${safeComponent(metadata.title, 44)}__${metadata.doi ? safeComponent(metadata.doi, 80) : id}`;
+	const published = metadata.year != null ? String(metadata.year) : metadata.publication_date;
+	return paperFolderName(metadata.title, { published, doi: metadata.doi }, id);
 }
 
 const BIBTEX_STOP_WORDS = new Set(['a', 'an', 'the', 'on', 'of', 'in', 'for', 'to', 'with', 'and']);
@@ -246,7 +246,16 @@ function prepareFolderPayload(paper) {
 	for (const replacement of replacements.sort((a, b) => b.start - a.start)) {
 		markdown = markdown.slice(0, replacement.start) + replacement.text + markdown.slice(replacement.end);
 	}
-	return { markdown, attachments };
+	return { markdown, attachments, mappedByRelative };
+}
+
+async function archiveIntegrity(paper, payload) {
+	const inventory = paper.integrity;
+	if (!inventory) return;
+	const files = inventory.files.map(file => ({
+		...file, path: payload ? payload.mappedByRelative.get(file.path) ?? 'images/' + path.basename(file.path) : file.path,
+	}));
+	return createIntegrity(inventory.source, inventory.quality, inventory.content, payload?.markdown ?? paper.markdown, files);
 }
 
 async function prepare(input, options) {
@@ -311,17 +320,40 @@ async function prepare(input, options) {
 		if (!asset) throw new Error('Image is not a recorded downloaded attachment.');
 		if (seen.has(source)) continue;
 		seen.add(source);
-		const content = await regularBytes(source, 20 * 1024 * 1024);
-		if (content.length !== asset.bytes) throw new Error('Attachment size differs from the conversion report.');
-		imageExtension(content, asset.contentType);
-		size += content.length;
-		if (size > 100 * 1024 * 1024 || attachments.length >= 200) throw new Error('Attachment set exceeds archive limits.');
-		attachments.push({ source, relative, content });
+		const companions = imageAttachments(asset);
+		// A TIFF that failed at capture may have been recovered since then.
+		// Use only the exact companion path derived from the embedded image.
+		if (asset.original?.status === 'failed' && report.integrity) {
+			const pair = asset.relativePath.replace(/\.(png|jpg|gif|webp|avif)$/, '.tif');
+			const record = report.integrity.files.find(f => f.path === pair && f.kind === 'tiff');
+			const file = path.resolve(path.dirname(input), decodeURIComponent(pair));
+			const entry = record && await info(file);
+			if (entry && pair !== asset.relativePath) {
+				companions.push({ tiff: true, asset: { file, relativePath: pair, bytes: entry.size, contentType: 'image/tiff' } });
+			}
+		}
+		for (const { asset: file, tiff } of companions) {
+			const fileRelative = decodeURIComponent(file.relativePath);
+			const fileSource = path.resolve(path.dirname(input), fileRelative);
+			if (path.resolve(file.file) !== fileSource || !within(path.dirname(input), fileSource)) throw new Error('Invalid attachment path.');
+			const content = await regularBytes(fileSource, 20 * 1024 * 1024);
+			if (content.length !== file.bytes) throw new Error('Attachment size differs from the conversion report.');
+			const expected = report.integrity?.files.find(item => item.path === file.relativePath)?.sha256;
+			if (expected && createHash('sha256').update(content).digest('hex') !== expected) throw new Error('Attachment checksum differs from the conversion report.');
+			imageExtension(content, file.contentType, { tiff });
+			if (tiff && !expected) {
+				const record = report.integrity?.files.find(item => item.path === file.relativePath);
+				if (record) Object.assign(record, { size: content.length, sha256: createHash('sha256').update(content).digest('hex') });
+			}
+			size += content.length;
+			if (size > 100 * 1024 * 1024 || attachments.length >= 200) throw new Error('Attachment set exceeds archive limits.');
+			attachments.push({ source: fileSource, relative: fileRelative, content });
+		}
 	}
 	// Hashing here names the DOI/URL identity, not the paper or its attachments.
 	const id = createHash('sha256').update(metadata.identity).digest('hex').slice(0, 16);
 	const merged = { ...properties, ...metadata, paper_clipper_id: id, archive_status: 'clipped-source' };
-	return { input, reportPath, metadata, ...(requestedUrl ? { requestedUrl } : {}), figureCaptions, sourceSections, paperIdentity, quality, requirements, id, name: filename(metadata), attachments, originalBytes: bytes,
+	return { integrity: report.integrity, input, reportPath, metadata, ...(requestedUrl ? { requestedUrl } : {}), figureCaptions, sourceSections, paperIdentity, quality, requirements, id, name: filename(metadata), attachments, originalBytes: bytes,
 		markdown: `---\n${stringify(merged, { lineWidth: 0 })}---\n${body}` };
 }
 
@@ -387,8 +419,11 @@ export async function archivePapers(options) {
 						const archivedAt = new Date().toISOString();
 						await writeFile(path.join(staging, 'paper.md'), payload.markdown, { flag: 'wx' });
 						await writeFile(path.join(staging, 'citation.bib'), formatCitationBib(paper.metadata), { flag: 'wx' });
+						const integrity = await archiveIntegrity(paper, payload);
+						if (integrity) await writeFile(path.join(staging, 'integrity.html'), integrityHtml(integrity), { flag: 'wx' });
 						await writeFile(path.join(staging, 'checks.json'), JSON.stringify({
 							schemaVersion: 1, source: 'cli-archive', metadata: paper.metadata, ...(paper.requestedUrl ? { requestedUrl: paper.requestedUrl } : {}), quality: paper.quality, checks: paper.requirements,
+							integrity,
 							originalInput: input, originalReport: paper.reportPath, archivedAt,
 							attachments: payload.attachments.map(asset => ({ relativePath: asset.relative, bytes: asset.content.length })),
 						}, null, 2) + '\n', { flag: 'wx' });
@@ -430,6 +465,7 @@ export async function archivePapers(options) {
 						await writeFile(path.join(staging, paper.name), paper.markdown, { flag: 'wx' });
 						await writeFile(path.join(staging, 'paper.json'), JSON.stringify({ schemaVersion: 1, metadata: paper.metadata,
 							quality: paper.quality, checks: paper.requirements,
+							integrity: await archiveIntegrity(paper),
 							originalInput: input, originalReport: paper.reportPath, archivedAt: new Date().toISOString(),
 							note: paper.name, attachments: paper.attachments.map(asset => ({ relativePath: asset.relative, bytes: asset.content.length })) }, null, 2) + '\n', { flag: 'wx' });
 						if (await info(destination)) throw new Error('Destination appeared during archiving; refusing to replace it.');

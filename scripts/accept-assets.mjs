@@ -6,7 +6,7 @@ import { chromium } from 'playwright';
 import { auditSource, compareReference, markdownMetrics } from './accept-papers.mjs';
 import { clipPaper, parseOptions as paperOptions } from './clip-paper.mjs';
 import { clip, parseOptions as clipOptions } from './clip.mjs';
-import { collectImages, imageExtension } from './paper-assets.mjs';
+import { collectImages, imageAttachments, imageExtension } from './paper-assets.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const escapeHtml = text => text.replace(/[&<>"']/g, value => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[value]);
@@ -34,13 +34,15 @@ export async function auditLocalizedMarkdown(original, markdown, assets, output,
 		if (image.format === 'markdown' && (image.alt !== after[index]?.alt || image.title !== after[index]?.title)) errors.push(`Image ${index + 1} label/title changed.`);
 	}
 	for (const item of assets.items.filter(item => item.status === 'downloaded')) {
-		const file = path.resolve(path.dirname(output), decodeURIComponent(item.relativePath));
-		const relative = path.relative(path.dirname(output), file);
-		if (relative.startsWith('..') || path.isAbsolute(relative) || file !== item.file) { errors.push('Attachment path escapes its output directory.'); continue; }
 		try {
-			const bytes = await readFile(file);
-			if (bytes.length !== item.bytes) errors.push(`Attachment size mismatch: ${item.relativePath}`);
-			imageExtension(bytes, item.contentType);
+			for (const { asset, tiff } of imageAttachments(item)) {
+				const file = path.resolve(path.dirname(output), decodeURIComponent(asset.relativePath));
+				const relative = path.relative(path.dirname(output), file);
+				if (relative.startsWith('..') || path.isAbsolute(relative) || file !== asset.file) { errors.push('Attachment path escapes its output directory.'); continue; }
+				const bytes = await readFile(file);
+				if (bytes.length !== asset.bytes) errors.push('Attachment size mismatch: ' + asset.relativePath);
+				imageExtension(bytes, asset.contentType, { tiff });
+			}
 		} catch (error) { errors.push(error.message); }
 	}
 	return { passed: !errors.length, occurrences: before.length, errors };

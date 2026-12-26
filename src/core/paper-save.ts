@@ -1,5 +1,8 @@
 import { createIcons, FolderOpen, RotateCw, CopyPlus, Check, X } from 'lucide';
 import { getMessage, setupLanguageAndDirection, translatePage } from '../utils/i18n';
+import { renderIntegrity } from '../utils/integrity-panel';
+import { libraryIntegrity } from '../utils/library-integrity';
+import { integrityRows } from '../utils/paper-integrity.mjs';
 import { authorizePaperDirectory, choosePaperDirectory, getPaperDirectory, paperDirectoryFailure, savePaperDirectory, WritableDirectory } from '../utils/paper-directory';
 import { PaperSaveInput, reportPaperDirectorySave, takePaperDirectorySave } from '../utils/paper-directory-handoff';
 import { createImageArchive, createImageDownloadSession, ImageArchiveError, type ImageDownloadSession } from '../utils/image-archive';
@@ -39,7 +42,7 @@ async function showAttention(state: 'attention' | 'failed' = 'attention', messag
 
 function checkSummary(checks?: ManualExportChecks): { warning: boolean; message: string } {
 	const lines = [getMessage(manualChecksMessageKey(checks))];
-	let warning = checks?.preservation === 'attention-required';
+	let warning = checks?.preservation === 'attention-required' || checks?.integrity?.status === 'attention';
 	for (const stage of ['extraction', 'template', 'output'] as const) {
 		for (const kind of ['captions', 'references', 'extendedImages', 'math'] as const) {
 			const check = checks?.stages[stage][kind];
@@ -52,6 +55,10 @@ function checkSummary(checks?: ManualExportChecks): { warning: boolean; message:
 	if (checks?.images?.originalFallbacks) {
 		warning = true;
 		lines.push(getMessage('paperSaveImageFallback', String(checks.images.originalFallbacks)));
+	}
+	if (checks?.images?.originals?.failed) {
+		warning = true;
+		lines.push(getMessage('paperSaveTiffUnavailable', String(checks.images.originals.failed)));
 	}
 	if (checks?.attachments) lines.push(getMessage('paperAttachmentsSaved', String(checks.attachments.downloaded)));
 	return { warning, message: lines.join('\n') };
@@ -106,16 +113,18 @@ async function save() {
 	document.getElementById('save-directory')!.textContent = directory!.name;
 	const { source, format = 'directory', title } = input!;
 	let checks: ManualExportChecks | undefined;
+	let folder: string | undefined;
 	if (format === 'directory') {
 		const saved = await savePaperDirectory(directory!, input!, progress, { newVersion, imageDownloads: imageDownloads ??= createImageDownloadSession() });
 		status.textContent = getMessage('paperDirectorySaved', directory!.name + '/' + saved.folder);
 		checks = saved.checks;
+		folder = saved.folder;
 	} else {
 		let filename: string;
 		let contents: string | Uint8Array;
 		if (format === 'zip') {
 			archive ??= await createImageArchive(input!.markdown, title, source, progress, input!.imageSources, input!.checkContext,
-				input!.identity, input!.figureLinks, input!.attachments, input!.bibtex, imageDownloads ??= createImageDownloadSession());
+				input!.identity, input!.figureLinks, input!.attachments, input!.bibtex, imageDownloads ??= createImageDownloadSession(), input!.imageQuality);
 			filename = archive.fileName;
 			contents = archive.bytes;
 			checks = archive.checks;
@@ -127,6 +136,14 @@ async function save() {
 		status.textContent = getMessage(format === 'zip' ? 'paperZipSaved' : 'paperDirectorySaved', directory!.name + '/' + saved);
 	}
 	const summary = checkSummary(checks);
+	const panel = document.getElementById('save-integrity');
+	if (panel && checks?.integrity) {
+		if (folder && checks.integrity.repairable.length) {
+			const details = libraryIntegrity(directory!, folder);
+			panel.replaceChildren(details);
+			details.open = true;
+		} else renderIntegrity(panel, checks.integrity);
+	}
 	if (format !== 'markdown') status.textContent += '\n' + (summary.warning ? getMessage('paperSaveNeedsReview') + '\n' : '') + summary.message;
 	status.dataset.warning = String(summary.warning);
 	try {
@@ -136,7 +153,9 @@ async function save() {
 	input = undefined;
 	archive = undefined;
 	imageDownloads = undefined;
-	await reportPaperDirectorySave(requestId, { state: summary.warning ? 'saved-warning' : 'saved', message: status.textContent }, source);
+	const rows = checks?.integrity && integrityRows(checks.integrity, /^zh/i.test(document.documentElement.lang));
+	const message = status.textContent + (rows ? '\n' + rows.map(row => row.label + ' ' + row.value).join(' · ') : '');
+	await reportPaperDirectorySave(requestId, { state: summary.warning ? 'saved-warning' : 'saved', message }, source);
 	if (summary.warning) await revealSavePage();
 	else window.close();
 }

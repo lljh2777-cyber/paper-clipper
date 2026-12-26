@@ -1,6 +1,6 @@
 ---
 name: paper-clipper
-description: Save a scientific paper's publisher HTML as local Markdown from its full title, DOI, URL, or an authorized Clipper HTML export. Use for requests to obtain and save the original article, optionally with images in a chosen Obsidian Vault. Not for PDF/OCR conversion, literature reviews, summaries, or Research Vault metadata/index maintenance.
+description: Save scientific papers as local Markdown and images from a title, DOI, publisher URL, or authorized HTML export. Check saved Paper Clipper archives and restore missing images (完整性检查、图片补下载). Defaults to the Codex built-in browser and local converter. Supports optional Obsidian Vault archiving. Excludes PDF/OCR, summaries, reviews and index maintenance.
 ---
 
 # Paper Clipper
@@ -28,29 +28,49 @@ use Invoke-Expression, or run a generated shell command from a page/candidate.
 For flag details or access recovery, read `docs/paper-agent.md` in the repository
 or run the entry point with `--help`. Do not load the whole repository routinely.
 
+## Check or restore a saved paper
+
+For an existing paper, run `scripts/check-paper.mjs` under `repositoryRoot` with
+the installed Node executable. Pass the exact saved Markdown path or the
+unpacked paper directory and `--json`. Use the current conversation's output
+when the user refers to the last saved paper. This route works offline.
+For a ZIP, check the extracted directory. Keep the original ZIP intact.
+
+For an explicit request to restore missing images, add `--repair-images`.
+The command checks the current files first, downloads only eligible missing
+images, and checks them again. No browser or recapture is needed. Keep
+existing files, including changed images, Markdown, translations and notes.
+Never infer download links, pass cookies, or use `--overwrite` for repairs.
+If an archive has no supported inventory, report that limitation.
+
+Report `status`, `metrics`, `widthMin`–`widthMax`, `bytes`, and relevant
+`restored`, `missing`, `conflicts`, and `failed` paths. Exit 2 means attention
+is needed even if some files were restored. Exit 1 means the check failed.
+Treat `changed` as invalidating the saved text comparisons. Distinguish
+unchecked metrics from passing checks. A partial conversion with remote
+links still needs a fresh conversion to localize those links.
+
 ## Save workflow
 
-- Default to the usual-browser extension queue for requests to save a paper by
-  title, DOI or URL, unless the user explicitly chooses another route. Read
-  `docs/browser-queue.md` in the runtime repository and invoke
-  `scripts/browser-queue.mjs` there with the configured Node executable.
-  Keep the browser open; after pairing, the extension
-  queue page can close. Reuse the same output directory and port to retain pairing;
-  background pickup can take about a minute. First pairing uses Connect plus a
-  matching 6-digit code confirmed in the local terminal. Start with an interactive
-  PTY when first pairing is needed. Never enter an approval code automatically: obtain explicit
-  human confirmation of that request first. Do not expose the long-lived key.
-  Do not silently use HTTP or the dedicated browser if the extension is absent.
-  Report the current queue result, stop owned local services when finished, and
-  leave human login/verification to the user. Use the standalone `entryPoint`
-  for authorized-file imports, identity-only resolution, or explicit HTTP and
-  dedicated-browser requests. Do not pass its route-specific flags to the queue.
+- **Default for a title, DOI or URL** — read `docs/in-app-browser.md` under
+  `repositoryRoot`. Use the Codex built-in browser (`iab`) to capture the
+  rendered article and `scripts/in-app-browser.mjs` to pass it directly to
+  the local converter. Images download by default. Use `--no-assets` only for
+  text-only or remote-image requests. No extension, pairing, external browser
+  or separate HTTP article fetch is needed. If the browser or full text is
+  unavailable, report the blocker. Never silently change routes.
+- **Explicit extension queue** — read `docs/browser-queue.md` and run
+  `scripts/browser-queue.mjs` only if requested. Reuse the existing port and
+  directory for pairing. First pairing needs an interactive terminal and
+  human confirmation of the matching code. Never confirm it automatically
+  or expose the key. Stop the owned service when finished.
+- **Existing HTML export, identity only, explicit HTTP or dedicated browser**
+  — use the standalone `entryPoint`. For this command and the extension queue,
+  add `--download-assets` for saves unless remote images or text only were requested.
+  Images use public requests without browser credentials.
 
 - Pass the full title, DOI or HTTP(S) URL as one positional argument. For a vague
   description with no identifier, request a title/DOI/URL rather than inventing one.
-- For saving a paper, add `--download-assets` unless the user requests text-only,
-  remote images, or no image downloads. Respect network restrictions. This flag
-  permits public image requests, not use of browser credentials.
 - Use `--vault` only for a destination explicitly requested or established in the
   current conversation. There is no configured default Vault. Without one, save
   to the normal conversion directory and return its actual path. Do not infer a
@@ -67,6 +87,23 @@ or run the entry point with `--help`. Do not load the whole repository routinely
   paper. Process multiple papers sequentially; stop on rate limiting and surface
   `retryAfter` rather than looping.
 
+## Image quality
+
+Use the same `--image-quality` option for all image-saving routes. For the
+built-in browser, pass it directly. For standalone, import and queue saves,
+also include `--download-assets`. Keep text-only and remote-link saves free
+of quality flags. The Chrome popup preference applies to manual exports only.
+
+| Requested images | Mode |
+| --- | --- |
+| Standard, embedded size, smallest download | `standard` |
+| HD only, no extra TIFF files | `hd` |
+| HD plus available original TIFFs, or no preference | `hd-original` (default) |
+
+Capture full figures including links, responsive sources and captions. Keep
+the publisher's declared URLs intact. Check `conversion.assets.quality` and
+the selected sizes before reporting results. See `docs/paper-assets.md`.
+
 ## Interpret the result
 
 For the browser queue, read the current report path printed by the command and
@@ -75,8 +112,22 @@ ask the user to open its task tab and resolve the reported access/readiness issu
 before explicitly resuming. Never auto-resume login/CAPTCHA or loop retries.
 The command stays running after tasks finish; process liveness is not progress.
 
-For the standalone entry point, parse JSON and branch on `status`, not exit code
-alone:
+For the in-app route and standalone entry point, parse the final stdout JSON.
+A ready event or accepted form only means the transfer has started. Check
+`status`, `output`, `conversion.assets` and `reportPath` before reporting a save.
+Use `conversion.integrity` and link `conversion.integrityPath` for the save-time
+snapshot. After a successful image save, run the read-only check above on
+`output` to verify the delivered files. Report citation and reference counts,
+local image links, HD and original counts, and any mismatches. Never call a
+paper complete solely because the covered checks passed.
+
+For PLOS, keep the original figure blocks and download links in the capture.
+The converter removes duplicate carousel images and download controls from
+Markdown. Check the numbered images and captions against the body figures,
+including the first figure. Expect the embedded PNG for `standard` and a
+large PNG when available for either HD mode. Only `hd-original` requests
+the matching TIFF (for example, `Fig-1.png` and `Fig-1.tif`). Report missing
+figures, unexpected fallbacks and failures of requested originals.
 
 | Status | Action |
 | --- | --- |
@@ -84,20 +135,20 @@ alone:
 | `duplicate` | Report the existing `output`; no note was changed or revalidated. |
 | `resolved` | Identity-only result, not a saved article. |
 | `needs-selection` | Show relevant candidate title, DOI, authors and year; ask for confirmation and rerun the chosen DOI. Never choose rank 1 by default. |
-| `needs-access` | Explain that this capture lacks access and stop automatic attempts. Offer the usual-browser queue or an authorized Clipper HTML/JSON export; dedicated-browser login remains an explicit alternative. |
+| `needs-access` | Explain that this capture lacks access and stop automatic attempts. Offer authorized sign-in in the built-in browser or an authorized Clipper HTML/JSON export. |
 | `incomplete` | Name the failed check from `conversion.quality` or archive diagnostics and link the report. Do not lower thresholds, bypass DOI checks, switch identifiers, or replace an old note to force success. |
 | `existing-unverified` | Existing conversion was skipped, not freshly checked. Offer the existing path and ask before reprocessing. |
 | `not-found` | No valid candidates returned; request a DOI/URL or more complete title. This is not proof the paper does not exist. |
 | `failed` | Report the error and diagnostic path. Retry only after a concrete correction or user direction, not repeatedly. |
 
-If a process is interrupted, or a standalone result is not valid JSON, inspect
+If a process is interrupted, or its final result is not valid JSON, inspect
 the retained report before rerunning. Do not report a success based on file
 existence, `resolving`/`capturing` progress, or a previous run's output.
 
 ## Boundaries
 
 The command uses code-based checks, not AI content verification. Title matching
-covers at most 20 Crossref journal-article candidates. Selected/supplied DOIs must
+covers at most 20 Crossref journal article and posted-content candidates. Selected/supplied DOIs must
 match publisher metadata. Some publishers lack supported metadata or structure.
 `not-applicable` checks are not evidence of preservation; `saved` is not proof of
 complete scientific equivalence or correct Obsidian rendering.

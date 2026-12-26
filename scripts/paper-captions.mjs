@@ -1,10 +1,10 @@
 import { Marked } from 'marked';
 import { parseHTML } from 'linkedom';
 import { cellCaptionForCheck } from '../src/utils/cell-citations.mjs';
+import { springerNatureHost, springerReferenceOrdinals, springerCaptionForCheck } from '../src/utils/publisher-rules.mjs';
 import { escapeLiteralLessThan } from './paper-markdown.mjs';
 
 const marked = new Marked({ gfm: true });
-const springerNatureHost = /(^|\.)nature\.com$|^link\.springer\.com$|(^|\.)biomedcentral\.com$/;
 const bodyOnly = value => value.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '');
 // Citation superscripts may become Markdown footnote references. Ignore layout
 // whitespace, but retain every letter, number and punctuation mark of the legend.
@@ -27,43 +27,6 @@ function renderedText(raw) {
 		text = text.replace(`PCMATHTOKEN${index}END`, canonicalText(value));
 	});
 	return { document: doc, text };
-}
-
-function springerReferenceOrdinals(document) {
-	const map = new Map();
-	let index = 0;
-	for (const li of document.querySelectorAll('.c-article-references > li')) {
-		index++;
-		const id = li.id || [...li.children].find(child => child.tagName === 'P' && /^ref-CR\d+$/.test(child.id))?.id;
-		if (id) map.set(id, String(index));
-	}
-	return map;
-}
-
-function springerCaptionForCheck(paragraph, refMap = new Map()) {
-	const copy = paragraph.cloneNode(true);
-	const delimiters = [
-		['\\(', '\\)', '$'],
-		['\\[', '\\]', '$$'],
-		['$$', '$$', '$$'],
-	];
-	for (const element of copy.querySelectorAll('.mathjax-tex')) {
-		if (element.children.length || element.closest('pre, code, script, style, textarea, math')) continue;
-		const value = (element.textContent ?? '').trim();
-		const delimiter = delimiters.find(([start, end]) => value.startsWith(start) && value.endsWith(end));
-		if (!delimiter) continue;
-		const latex = value.slice(delimiter[0].length, -delimiter[1].length).trim();
-		if (latex) element.textContent = `${delimiter[2]}${latex}${delimiter[2]}`;
-	}
-	for (const link of copy.querySelectorAll('a[data-test="citation-ref"][href*="#ref-CR"]')) {
-		const match = link.getAttribute('href')?.match(/#(ref-CR(\d+))$/);
-		const label = link.textContent?.trim() ?? '';
-		if (match && label !== match[2] && /^\d{4}[a-z]?$/.test(label)) {
-			link.before(copy.ownerDocument.createTextNode(label));
-			link.textContent = refMap.get(match[1]) ?? match[2];
-		}
-	}
-	return copy;
 }
 
 export function checkFigureCaptions(html, markdown, url) {

@@ -1,9 +1,10 @@
 # Paper Agent
 
-For the primary interactive workflow using your usual browser's existing login,
-use the [paired extension queue](browser-queue.md). The machine entry point below
-keeps its existing defaults; HTTP and dedicated-browser acquisition are optional
-alternatives, not silent fallbacks from the extension queue.
+The local Codex Skill defaults to the [built-in browser](in-app-browser.md).
+It captures the displayed article, converts it locally and downloads its public
+images. Use the [paired extension queue](browser-queue.md) when explicitly
+requested for an existing Chrome session. The standalone machine entry below
+retains its own HTTP and dedicated-browser options.
 
 ## Purpose and boundaries
 
@@ -127,7 +128,7 @@ avoids the title lookup. HTML exports do not contain the image binaries.
 ## Resolution policy
 
 Titles query the official [Crossref REST API](https://api.crossref.org/), requesting
-up to 20 journal-article results through `query.title`. Automatically continue only
+up to 20 journal article and posted-content results through `query.title`. Automatically continue only
 when exactly one distinct DOI has an exact normalized title of at least 40
 characters and the returned records are consistent. Normalization handles casing,
 whitespace, inline title markup, typographic quotes/dashes and a terminal period.
@@ -229,9 +230,15 @@ An interrupted run may leave a `resolving`/`capturing` report, never a final suc
 6. Only call a result saved when `status` is `saved`. Surface unresolved assets
    and bounded coverage rather than promising perfect full text.
 
-Images are remote unless `--download-assets` is supplied. With `--vault`, images
-must be fully localized before archiving. The `saved` status without that flag
-does not promise offline image availability. Existing Vault notes are never
+For `save-paper.mjs` alone, images are remote unless `--download-assets` is
+supplied. The in-app helper downloads images unless given `--no-assets`.
+Use [image quality](paper-assets.md#image-quality) to select embedded sizes
+(`--image-quality standard`), large display copies (`--image-quality hd`) or
+large copies and available TIFFs (`--image-quality hd-original`, the default).
+Check `conversion.assets.quality` and the per-image selections.
+With `--vault`, images must be fully localized before archiving. For conversion
+without a Vault, inspect the asset report to verify offline availability.
+Existing Vault notes are never
 overwritten or revalidated by duplicate detection. Publisher-specific caption
 coverage can be `not-applicable`; that is not proof that all captions were kept.
 Read `conversion.quality.completeness`, `.preservation` and `.coverage` separately,

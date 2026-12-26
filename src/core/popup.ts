@@ -19,7 +19,7 @@ import { showVariables, initializeVariablesPanel, updateVariablesPanel } from '.
 import { isBlankPage, isValidUrl, isRestrictedUrl } from '../utils/active-tab-manager';
 import { debounce } from '../utils/debounce';
 import { sanitizeFileName } from '../utils/string-utils';
-import { collectImageSources } from '../utils/image-sources.mjs';
+import { collectImageSources, isImageQuality, defaultImageQuality } from '../utils/image-sources.mjs';
 import { collectFigureLinks } from '../utils/figure-links';
 import { applyExtendedContentChoice, resetAttachmentPicker, selectedPaperAttachments } from '../utils/attachment-picker';
 import { fillExtendedTableLinks } from '../utils/extended-paper-content';
@@ -31,6 +31,7 @@ import { exportPageHtml } from '../utils/page-html-export';
 import { notifySidePanelState, requestEmbeddedPanelToggle } from '../utils/side-panel-lifecycle';
 import type { FormulaReport } from '../utils/paper-math.mjs';
 import { ManualExportSnapshot, prepareManualExportChecks } from '../utils/manual-export-checks';
+import { renderMetrics } from '../utils/integrity-panel';
 import { formatBibtex } from '../utils/paper-bibtex';
 
 interface ReaderModeResponse {
@@ -74,7 +75,7 @@ async function getTabInfo(tabId: number): Promise<EditorTab> {
 	// On the reader page, tabs.get() can't see the extension page URL
 	// without the tabs permission. Fall back to the readerUrl param
 	// passed through the iframe src.
-	if (!response.tab.url) {
+	if (process.env.PAPER_CLIPPER_READING === 'true' && !response.tab.url) {
 		const readerUrl = urlParams.get('readerUrl');
 		if (readerUrl) {
 			response.tab.url = readerUrl;
@@ -173,7 +174,7 @@ async function initializeExtension(tabId: number) {
 		setupMessageListeners();
 		setupStorageListeners();
 
-		await checkHighlighterModeState(tabId);
+		if (process.env.PAPER_CLIPPER_READING === 'true') await checkHighlighterModeState(tabId);
 
 		return true;
 	} catch (error) {
@@ -183,20 +184,21 @@ async function initializeExtension(tabId: number) {
 	}
 }
 
-const debouncedHighlightRefresh = debounce(() => {
-	if (currentTabId !== undefined) {
-		const reuseTemplate = manualExportPage?.tabId === currentTabId;
-		void refreshFields(currentTabId, { checkTemplateTriggers: !reuseTemplate, rebuildSkeleton: !reuseTemplate });
-	}
-}, 300);
-
 function setupStorageListeners() {
 	browser.storage.local.onChanged.addListener((changes) => {
 		if (changes.history) renderSaveMethods(changes.history.newValue as HistoryEntry[] ?? []);
-		if (changes.highlights) {
-			debouncedHighlightRefresh();
-		}
 	});
+	if (process.env.PAPER_CLIPPER_READING === 'true') {
+		const debouncedHighlightRefresh = debounce(() => {
+			if (currentTabId !== undefined) {
+				const reuseTemplate = manualExportPage?.tabId === currentTabId;
+				void refreshFields(currentTabId, { checkTemplateTriggers: !reuseTemplate, rebuildSkeleton: !reuseTemplate });
+			}
+		}, 300);
+		browser.storage.local.onChanged.addListener((changes) => {
+			if (changes.highlights) debouncedHighlightRefresh();
+		});
+	}
 }
 
 function setupMessageListeners() {
@@ -249,10 +251,6 @@ function setupMessageListeners() {
 					showError('onlyHttpSupported');
 				}
 			}
-		} else if (request.action === "updatePopupHighlighterUI") {
-			// This message is now handled by checkHighlighterModeState
-		} else if (request.action === "highlighterModeChanged") {
-			// This message is now handled by checkHighlighterModeState
 		}
 	});
 }
@@ -340,7 +338,7 @@ document.addEventListener('DOMContentLoaded', async function() {
 		}
 
 		// Check if we should open in reader mode
-		if (isValidUrl(tab.url) && !isBlankPage(tab.url) && openBehavior === 'reader' && !isIframe && !isSidePanel) {
+		if (process.env.PAPER_CLIPPER_READING === 'true' && isValidUrl(tab.url) && !isBlankPage(tab.url) && openBehavior === 'reader' && !isIframe && !isSidePanel) {
 			try {
 				const response = await browser.runtime.sendMessage({
 					action: "toggleReaderMode",
@@ -356,8 +354,10 @@ document.addEventListener('DOMContentLoaded', async function() {
 			}
 		}
 
-		// Connect to the background script for communication
-		browser.runtime.connect({ name: 'popup' });
+		if (process.env.PAPER_CLIPPER_READING === 'true') {
+			// Connect to the background script for communication
+			browser.runtime.connect({ name: 'popup' });
+		}
 
 		// Setup event listeners for popup buttons
 		const refreshButton = document.getElementById('refresh-pane');
@@ -447,9 +447,11 @@ function setupEventListeners(tabId: number) {
 		});
 	}
 
-	const highlighterModeButton = document.getElementById('highlighter-mode');
-	if (highlighterModeButton) {
-		highlighterModeButton.addEventListener('click', () => toggleHighlighterMode(tabId));
+	if (process.env.PAPER_CLIPPER_READING === 'true') {
+		const highlighterModeButton = document.getElementById('highlighter-mode');
+		if (highlighterModeButton) {
+			highlighterModeButton.addEventListener('click', () => toggleHighlighterMode(tabId));
+		}
 	}
 
 	const embeddedModeButton = document.getElementById('embedded-mode');
@@ -579,10 +581,12 @@ function setupEventListeners(tabId: number) {
 		});
 	}
 
-	const readerModeButton = document.getElementById('reader-mode');
-	if (readerModeButton) {
-		readerModeButton.addEventListener('click', () => toggleReaderMode(tabId));
-		checkReaderModeState(tabId);
+	if (process.env.PAPER_CLIPPER_READING === 'true') {
+		const readerModeButton = document.getElementById('reader-mode');
+		if (readerModeButton) {
+			readerModeButton.addEventListener('click', () => toggleReaderMode(tabId));
+			checkReaderModeState(tabId);
+		}
 	}
 }
 
@@ -649,6 +653,8 @@ function logError(message: string, error?: any): void {
 function invalidateEditor() {
 	refreshController?.abort();
 	manualExportPage = undefined;
+	const preflight = document.querySelector<HTMLDetailsElement>('#paper-preflight');
+	if (preflight) { preflight.hidden = true; preflight.open = false; }
 	renderSaveMethods([]);
 	showSaveStatus('');
 	resetAttachmentPicker();
@@ -891,6 +897,27 @@ async function fillTemplateFieldValues(currentTabId: number, template: Template,
 			extractedMarkdown: createMarkdownContent(exportPage.data.content, exportPage.source), templateMarkdown: noteContentField.value,
 		} };
 		void restoreSaveFeedback(manualExportPage);
+		const preview = document.querySelector<HTMLDetailsElement>('#paper-preflight');
+		if (preview) {
+			preview.hidden = false;
+			const check = async () => {
+				const snapshot = manualExportPage?.snapshot;
+				if (!preview.open || !snapshot) return;
+				const text = noteContentField.value;
+				const container = preview.querySelector('div')!;
+				container.textContent = getMessage('integrityChecking');
+				try {
+					const result = await prepareManualExportChecks(snapshot, text);
+					if (preview.open && manualExportPage?.snapshot === snapshot && noteContentField.value === text)
+						renderMetrics(container, { metrics: result.content ?? {} });
+				} catch {
+					if (manualExportPage?.snapshot === snapshot) container.textContent = getMessage('integrityStatus_unchecked');
+				}
+			};
+			preview.ontoggle = check;
+			noteContentField.addEventListener('input', () => { preview.open = false; }, { signal: refreshController?.signal });
+			void check();
+		}
 		resetAttachmentPicker(manualExportPage.snapshot, noteContentField);
 		clearError();
 		document.querySelector<HTMLElement>('.clipper')!.inert = false;
@@ -972,6 +999,20 @@ async function getReplacedTemplate(template: Template, variables: { [key: string
 }
 
 function initializeDestinationSwitch() {
+	const quality = document.querySelector<HTMLSelectElement>('#paper-image-quality');
+	if (quality) {
+		quality.value = isImageQuality(loadedSettings.paperImageQuality) ? loadedSettings.paperImageQuality : defaultImageQuality;
+		quality.onchange = async () => {
+			const selected = quality.value;
+			if (!isImageQuality(selected)) return;
+			try {
+				await browser.storage.sync.set({ paperImageQuality: selected });
+			} catch {
+				// Keep the current save choice even when Chrome cannot persist it.
+				showSaveStatus(getMessage('paperImageQualitySettingFailed'));
+			}
+		};
+	}
 	const toggle = document.querySelector<HTMLInputElement>('#use-default-paper-directory')!;
 	toggle.checked = loadedSettings.useDefaultPaperDirectory !== false;
 	toggle.onchange = async () => {
@@ -985,6 +1026,10 @@ function initializeDestinationSwitch() {
 	};
 	browser.storage.sync.onChanged.addListener(changes => {
 		if (changes.useDefaultPaperDirectory) toggle.checked = changes.useDefaultPaperDirectory.newValue !== false;
+		if (quality && changes.paperImageQuality) {
+			const value = changes.paperImageQuality.newValue;
+			quality.value = isImageQuality(value) ? value : defaultImageQuality;
+		}
 	});
 }
 
@@ -1210,6 +1255,7 @@ async function handleManualSave(format: PaperSaveFormat) {
 	imageArchiveBusy = true;
 	const origin = manualExportPage?.snapshot.source;
 	const useDefault = document.querySelector<HTMLInputElement>('#use-default-paper-directory')!.checked;
+	const quality = document.querySelector<HTMLSelectElement>('#paper-image-quality')?.value ?? loadedSettings.paperImageQuality;
 	const status = (message: string, expanded = true) => {
 		if (origin === manualExportPage?.snapshot.source) showSaveStatus(message, expanded);
 	};
@@ -1239,6 +1285,7 @@ async function handleManualSave(format: PaperSaveFormat) {
 				if (Array.isArray(tables)) input.markdown = fillExtendedTableLinks(input.markdown, source, Object.fromEntries(tables.map(table => [table.url, table.markdown])));
 			}
 			input.identity = paperIdentity(page.data.metaTags, properties, source, page.data.published);
+			input.imageQuality = isImageQuality(quality) ? quality : defaultImageQuality;
 			input.imageSources = collectImageSources(page.snapshot.document, source);
 			input.attachments = selectedPaperAttachments();
 			input.checkContext = await prepareManualExportChecks(page.snapshot, input.markdown, selection.skippedImages);

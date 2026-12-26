@@ -21,14 +21,7 @@
 			</div>
 			<div class="popup-actions">
 				<a href="paper-library.html" target="_blank" class="clickable-icon" data-i18n-title="paperLibrary" aria-label="Archives"><i data-lucide="archive"></i></a>
-				<a href="#" id="highlighter-mode" class="clickable-icon"
-					data-i18n-title="highlightPage">
-					<i data-lucide="highlighter"></i>
-				</a>
-				<a href="#" id="reader-mode" class="clickable-icon"
-					data-i18n-title="reader">
-					<i data-lucide="book-open"></i>
-				</a>
+				<!-- optional:toolbar -->
 				<a href="#" id="embedded-mode" class="clickable-icon" 
 					data-i18n-title="openEmbedded">
 					<i data-lucide="picture-in-picture-2"></i>
@@ -74,7 +67,20 @@
 				<div id="paper-archive-count" role="status" hidden></div>
 				<div id="paper-save-options">
 					<label class="paper-destination"><input type="checkbox" id="use-default-paper-directory" checked><span data-i18n="paperUseDefaultFolder">Use default folder</span></label>
+					<label class="paper-quality" data-i18n-title="paperImageQualityHelp">
+						<span data-i18n="paperImageQuality">Images</span>
+						<select id="paper-image-quality">
+							<option value="standard" data-i18n="paperImagesStandard">Standard</option>
+							<option value="hd" data-i18n="paperImagesHD">HD</option>
+							<option value="hd-original" selected data-i18n="paperImagesOriginal">HD + originals</option>
+						</select>
+					</label>
 				</div>
+				<details id="paper-preflight" hidden>
+					<summary data-i18n="integrityPreview"></summary>
+					<div></div>
+					<small data-i18n="integrityPreviewNote"></small>
+				</details>
 				<div class="action-buttons" id="action-buttons">
 					<button id="clip-btn" class="mod-cta"><!-- Text set by determineMainAction --></button>
 					<div class="menu-btn">

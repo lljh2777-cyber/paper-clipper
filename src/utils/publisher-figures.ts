@@ -1,16 +1,16 @@
-import { MathMLToLaTeX } from 'mathml-to-latex';
+import { normalizePublisherMarkup, springerNatureHost, springerReferenceOrdinals } from './publisher-rules.mjs';
+import { plosBibliography, plosCitationNumber } from './plos-citations.mjs';
 import { prepareMath } from './paper-math.mjs';
 import { cellCitation } from './cell-citations.mjs';
 import { citationPublicationDay } from './publication-date';
 import { preprintArticleSelector, prepareHighWirePreprint } from './biorxiv';
-import { isHighWirePreprintHost } from './image-sources.mjs';
+import { isHighWirePreprintHost, plosFigureId } from './image-sources.mjs';
 
 const descriptionSelector = 'figure .c-article-section__figure-description';
 const citationSelector = '.reference-citations a.reference-citations__ctrl[data-xml-rid]';
 const cellLegendSelector = 'figure.graphic figcaption .figure__caption__text__content';
 const bibliographySelector = '.biblioentry .citations[id]';
 const extendedImageSelector = '.c-article-supplementary__item h3 a[data-supp-info-image]';
-const springerNatureHost = /(^|\.)nature\.com$|^link\.springer\.com$|(^|\.)biomedcentral\.com$/;
 
 function springerFullSizeLinks(document: Document): Element[] {
 	return Array.from(document.querySelectorAll('figure .c-article-section__figure-link'))
@@ -50,17 +50,6 @@ function springerPunctuationEmphasis(document: Document): Element[] {
 		});
 }
 
-function springerReferenceOrdinals(document: Document): Map<string, string> {
-	const map = new Map<string, string>();
-	let index = 0;
-	for (const li of Array.from(document.querySelectorAll('.c-article-references > li'))) {
-		index++;
-		const id = li.id || Array.from(li.children).find(child => child.tagName === 'P' && /^ref-CR\d+$/.test(child.id))?.id;
-		if (id) map.set(id, String(index));
-	}
-	return map;
-}
-
 function springerAuthorYearCitations(document: Document): Element[] {
 	return Array.from(document.querySelectorAll('a[data-test="citation-ref"][href*="#ref-CR"]')).filter(link => {
 		if (link.querySelector('sup')) return false;
@@ -87,90 +76,107 @@ function springerTableLinks(document: Document, url: string): Array<{ box: Eleme
 	return results;
 }
 
-function prepareMathJaxTex(getSource: () => Document, editable: () => Document): void {
-	const delimiters: ReadonlyArray<readonly [string, string, 'inline' | 'block']> = [
-		['\\(', '\\)', 'inline'],
-		['\\[', '\\]', 'block'],
-		['$$', '$$', 'block'],
-	];
-	const source = getSource();
-	const candidateIndices: Array<{ index: number; display: 'inline' | 'block'; latex: string }> = [];
-	const elements = Array.from(source.querySelectorAll('.mathjax-tex'));
-	for (const [index, element] of elements.entries()) {
-		if (element.children.length || element.closest('pre, code, script, style, textarea, math')) continue;
-		const text = (element.textContent ?? '').trim();
-		const delimiter = delimiters.find(([start, end]) => text.startsWith(start) && text.endsWith(end));
-		if (!delimiter) continue;
-		const [start, end, display] = delimiter;
-		const latex = text.slice(start.length, -end.length).trim();
-		if (!latex) continue;
-		candidateIndices.push({ index, display, latex });
-	}
-	if (!candidateIndices.length) return;
-	const doc = editable();
-	const targetElements = Array.from(doc.querySelectorAll('.mathjax-tex'));
-	for (const { index, display, latex } of candidateIndices) {
-		const element = targetElements[index];
-		if (!element) continue;
-		// Static exports omit the library script that normally enables Defuddle's
-		// raw-TeX detection. Mark only explicitly labelled publisher math as MathML.
-		const math = doc.createElement('math');
-		math.setAttribute('xmlns', 'http://www.w3.org/1998/Math/MathML');
-		math.setAttribute('display', display);
-		math.setAttribute('data-latex', latex);
-		math.textContent = latex;
-		element.replaceChildren(math);
-	}
-}
+// Work on the extraction copy only. The original page still carries the
+// publisher's large PNG and original TIFF links for the download stage.
+function preparePlosFigures(document: Document, url: string): void {
+	const bodyIds = new Set<string>();
+	const idFor = (href: string | null, sizes: string[]) => {
+		if (!href) return;
+		try {
+			const target = new URL(href, url);
+			if (!target.username && !target.password && sizes.includes(target.searchParams.get('size') ?? '')) {
+				return plosFigureId(target, url);
+			}
+		} catch { /* Leave unknown links intact. */ }
+	};
 
-function prepareMathMLForReader(getSource: () => Document, editable: () => Document): void {
-	const source = getSource();
-	const replacements: Array<{ index: number; latex: string }> = [];
-	const mathElements = Array.from(source.querySelectorAll('math'));
-	for (const [index, math] of mathElements.entries()) {
-		if (math.closest('pre, code, script, style, textarea') || math.hasAttribute('data-latex') ||
-			math.hasAttribute('alttext') || math.hasAttribute('data-math') ||
-			math.querySelector('annotation, mlabeledtr') ||
-			math.parentElement?.querySelector('script[type^="math/tex"]')) continue;
-		const dots = Array.from(math.querySelectorAll('mo')).filter(node => node.textContent?.trim() === '\u22ef');
-		const nested = math.querySelector('mtable mtable');
-		if ((!dots.length && !nested) || math.textContent?.includes('\u2026')) continue;
-		// mathml-to-latex emits unsupported \\hdots for U+22EF and flattens nested
-		// tables later. Supply verified TeX while retaining the original MathML.
-		const latex = MathMLToLaTeX.convert(math.outerHTML);
-		const aliases = [...latex.matchAll(/\\hdots(?![a-zA-Z])/g)];
-		if (aliases.length !== dots.length) continue;
-		replacements.push({ index, latex: latex.replace(/\\hdots(?![a-zA-Z])/g, '\\cdots') });
-	}
-	if (!replacements.length) return;
-	const doc = editable();
-	const targetElements = Array.from(doc.querySelectorAll('math'));
-	for (const { index, latex } of replacements) {
-		targetElements[index]?.setAttribute('data-latex', latex);
-	}
-}
+	for (const figure of Array.from(document.querySelectorAll('.figure[data-doi]'))) {
+		if (figure.closest('pre, code, #figure-carousel-section')) continue;
+		const images = figure.querySelectorAll(':scope > .img-box img[src]');
+		if (images.length !== 1) continue;
+		const img = images[0];
+		const id = idFor(img.getAttribute('src'), ['inline', 'medium', 'large']);
+		if (!id || id !== figure.getAttribute('data-doi')) continue;
+		bodyIds.add(id);
 
-function prepareFrontiers(document: Document, url: string): void {
-	for (const button of Array.from(document.querySelectorAll('.ArticleFigure button.ArticleFigure__figureButton'))) {
-		if (!button.querySelector('figure')) continue;
-		// Frontiers wraps both the figure and its caption inside a lightbox button.
-		button.replaceWith(...Array.from(button.childNodes));
+		const link = img.closest('a[href]');
+		if (link && link.firstElementChild === img && link.children.length === 1 && !link.textContent?.trim() &&
+			idFor(link.getAttribute('href'), ['medium', 'large']) === id) link.replaceWith(img);
+		for (const controls of Array.from(figure.querySelectorAll(':scope > .figure-inline-download'))) {
+			const links = Array.from(controls.querySelectorAll('a[href]'));
+			if (!links.length || !links.every(a => idFor(a.getAttribute('href'), ['large', 'original']) === id)) continue;
+			const rest = controls.cloneNode(true) as Element;
+			rest.querySelectorAll('a[href]').forEach(a => a.remove());
+			if (/^(?:download\s*:?)?$/i.test(rest.textContent?.trim() ?? '') && !rest.querySelector('img, math, table')) controls.remove();
+		}
+
+		const number = Number(id.split('.g').pop());
+		if (!Number.isSafeInteger(number) || number < 1) continue;
+		if (/^(?:thumbnail|image)?$/i.test(img.getAttribute('alt')?.trim() ?? '')) img.setAttribute('alt', 'Fig ' + number);
+		img.classList.remove('thumbnail');
+		const caption = figure.querySelector(':scope > .figcaption');
+		const label = caption?.querySelector(':scope > span:first-child');
+		const text = label?.textContent?.trim() ?? '';
+		const n = /^Fig(?:ure)?\.?\s*(\d+)\.?$/i.exec(text);
+		if (!caption || !label || label.children.length || !n || Number(n[1]) !== number) continue;
+		const bold = document.createElement('strong');
+		const credit = figure.querySelector(':scope > p.caption_object');
+		const doi = credit?.querySelector('a[href]');
+		const target = doi?.getAttribute('href')?.trim();
+		if (credit && doi && target && /^https?:\/\/doi\.org\//i.test(target) &&
+			target.replace(/^https?:\/\/doi\.org\//i, '') === id && credit.children.length === 1 &&
+			credit.textContent?.trim() === target && !doi.children.length) {
+			doi.textContent = text;
+			bold.append(doi);
+			credit.remove();
+		} else bold.textContent = text;
+
+		// A bare number may be followed by an empty anchor and a separate legend.
+		// Keep rich caption nodes (panel labels, citations, math and superscripts).
+		const bare = caption.textContent?.trim() === text;
+		label.replaceWith(bold, document.createTextNode(' '));
+		if (bare) {
+			let next = caption.nextElementSibling;
+			if (next?.matches('p.caption_target') && !next.textContent?.trim()) next = next.nextElementSibling;
+			if (next?.matches('p:not([class])') && next.textContent?.trim()) {
+				caption.append(...Array.from(next.childNodes));
+				next.remove();
+			}
+		}
+		caption.setAttribute('data-defuddle', 'true');
 	}
-	for (const link of Array.from(document.querySelectorAll('a.ArticleReference[href]'))) {
-		const href = link.getAttribute('href');
-		if (!href?.startsWith('#') || href.length === 1 || !link.textContent?.trim() || link.closest('pre, code')) continue;
-		link.setAttribute('href', new URL(href, url).href);
-		link.classList.remove('ArticleReference');
+
+	// The reader's cover check ignores URL queries. PLOS serves every
+	// figure at one path, so even an og:image for Fig 7 can suppress Fig 1.
+	if (bodyIds.size) {
+		for (const meta of Array.from(document.querySelectorAll('head meta[property="og:image"], head meta[property="twitter:image"], head meta[name="twitter:image"]'))) {
+			if (idFor(meta.getAttribute('content'), ['inline', 'medium', 'large', 'original'])) meta.remove();
+		}
+	}
+
+	// Strip duplicate navigation thumbnails only when the corresponding
+	// figure survives in the body. Never deduplicate scientific prose by URL.
+	for (const gallery of Array.from(document.querySelectorAll('#figure-carousel-section'))) {
+		const seen = new Set(bodyIds);
+		let removed = 0;
+		for (const slide of Array.from(gallery.querySelectorAll('.carousel-item[data-doi]'))) {
+			const images = slide.querySelectorAll('img[src]');
+			if (images.length !== 1 || slide.textContent?.trim()) continue;
+			const id = idFor(images[0].getAttribute('src'), ['inline']);
+			if (!id || id !== slide.getAttribute('data-doi')) continue;
+			if (seen.has(id)) { slide.remove(); removed++; }
+			else seen.add(id);
+		}
+		if (removed && !gallery.querySelector('img, table, math, a[href]') &&
+			/^(?:figures)?$/i.test(gallery.textContent?.trim() ?? '')) gallery.remove();
 	}
 }
 
 function preparePlosReferences(document: Document, url: string): void {
-	const targets = new Map<string, string>();
-	for (const entry of Array.from(document.querySelectorAll('ol.references > li[id]'))) {
-		const anchor = entry.querySelector(':scope > a.link-target[id]');
-		const order = entry.querySelector(':scope > span.order');
-		if (!anchor || !order || !/^\d+\.$/.test(order.textContent?.trim() ?? '')) continue;
-		targets.set('#' + anchor.id, '#' + entry.id);
+	const targets = new Map<string, { id: string; number: string }>();
+	for (const { entry, order, href, number } of plosBibliography(document)) {
+		if (!entry.id || !order || !number || !href) continue;
+		targets.set(href, { id: entry.id, number });
 		order.remove();
 		// PLOS mixes bare citation text with a list of lookup controls. Defuddle
 		// copies only element children when rebuilding a footnote containing blocks.
@@ -190,8 +196,8 @@ function preparePlosReferences(document: Document, url: string): void {
 	}
 	for (const link of Array.from(document.querySelectorAll('a.ref-tip[href]'))) {
 		const target = targets.get(link.getAttribute('href')!);
-		if (!target || !/^\[?\d+\]?$/.test(link.textContent?.trim() ?? '')) continue;
-		link.setAttribute('href', target);
+		if (!target || plosCitationNumber(link, targets) !== target.number) continue;
+		link.setAttribute('href', '#' + target.id);
 		link.classList.remove('ref-tip');
 	}
 }
@@ -329,8 +335,7 @@ export function prepareDocumentForExtraction(source: Document, url: string): Doc
 	if (document.querySelector('mjx-container')) {
 		prepareMath(editable());
 	}
-	prepareMathJaxTex(() => document, editable);
-	prepareMathMLForReader(() => document, editable);
+	document = normalizePublisherMarkup(document, url, { inPlace: document !== source }).document;
 	let hostname: string;
 	try {
 		hostname = new URL(url).hostname;
@@ -352,22 +357,10 @@ export function prepareDocumentForExtraction(source: Document, url: string): Doc
 		prepareHighWirePreprint(prepared, url);
 		return prepared;
 	}
-	if (hostname === 'journals.plos.org' && document.querySelector('ol.references > li[id] > a.link-target[id]')) {
+	if (hostname === 'journals.plos.org' && document.querySelector('.figure[data-doi], ol.references > li[id] > a.link-target[id]')) {
 		const prepared = editable();
+		preparePlosFigures(prepared, url);
 		preparePlosReferences(prepared, url);
-		return prepared;
-	}
-	if (/(^|\.)frontiersin\.org$/.test(hostname)) {
-		const hasLightbox = Array.from(document.querySelectorAll('.ArticleFigure button.ArticleFigure__figureButton'))
-			.some(button => Boolean(button.querySelector('figure')));
-		const hasArticleRef = Array.from(document.querySelectorAll('a.ArticleReference[href]'))
-			.some(link => {
-				const href = link.getAttribute('href');
-				return Boolean(href?.startsWith('#') && href.length > 1 && link.textContent?.trim() && !link.closest('pre, code'));
-			});
-		if (!hasLightbox && !hasArticleRef) return document;
-		const prepared = editable();
-		prepareFrontiers(prepared, url);
 		return prepared;
 	}
 	if (hostname === 'pmc.ncbi.nlm.nih.gov') {

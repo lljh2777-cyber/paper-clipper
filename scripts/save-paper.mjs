@@ -10,11 +10,11 @@ import { canonicalUrl } from './paper-metadata.mjs';
 import { classifyQuery, resolvePaper } from './resolve-paper.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const common = ['output-dir', 'vault', 'papers-dir', 'archive-layout', 'download-assets', 'overwrite', 'min-words', 'require-section', 'timeout'];
+const common = ['output-dir', 'vault', 'papers-dir', 'archive-layout', 'download-assets', 'image-quality', 'overwrite', 'min-words', 'require-section', 'timeout'];
 const browser = ['fetch', 'profile', 'login', 'headed', 'wait-for', 'settle'];
 const usage = `Usage: node scripts/save-paper.mjs "<title | DOI | URL>" [options]
 
-Resolve a journal article, then reuse the existing HTML-to-Markdown pipeline.
+Resolve a journal article or preprint, then reuse the existing HTML-to-Markdown pipeline.
 stdout is one JSON result; progress goes to stderr. No AI or PDF conversion.
 
   --resolve-only            Resolve metadata only; no capture or filesystem writes
@@ -24,6 +24,7 @@ stdout is one JSON result; progress goes to stderr. No AI or PDF conversion.
   --papers-dir <relative>   Vault paper subdirectory (default: Papers; in folder layout: root)
   --archive-layout <mode>   Archive structure: vault (default) or folder (YEAR_ShortTitle__SafeDOI)
   --download-assets         Opt into local image downloads, including with --html
+  --image-quality <mode>  standard, hd, or hd-original (default) with --download-assets
   --overwrite              Intentionally regenerate conversion output, never Vault notes
   --mailto <email>         Optional contact address sent to Crossref
   --resolve-timeout <ms>   Metadata request timeout (default: 15000)
@@ -32,7 +33,7 @@ stdout is one JSON result; progress goes to stderr. No AI or PDF conversion.
   --fetch auto|http|browser, --profile, --login, --headed, --wait-for,
   --timeout, --settle      Existing capture options (browser options not with --html)
 
-Title resolution examines up to 20 Crossref journal-article candidates. Only a
+Title resolution examines up to 20 Crossref journal article and preprint candidates. Only a
 unique normalized exact title of at least 40 characters continues automatically.
 Other matches need human selection: rerun with the confirmed DOI, never candidate
 rank alone. A DOI must match publisher DOI metadata before publishing/archiving.
@@ -59,6 +60,7 @@ export function parseOptions(args) {
 	const { values, positionals, tokens } = parseArgs({ args, allowPositionals: true, tokens: true, options: {
 		...browserFlags, 'output-dir': { type: 'string', short: 'o' }, vault: { type: 'string' }, 'papers-dir': { type: 'string' }, 'archive-layout': { type: 'string' },
 		'download-assets': { type: 'boolean', default: false }, overwrite: { type: 'boolean', default: false },
+		'image-quality': { type: 'string' },
 		'min-words': { type: 'string', default: '1000' }, 'require-section': { type: 'string', multiple: true, default: [] },
 		fetch: { type: 'string' }, html: { type: 'string' }, mailto: { type: 'string' },
 		'resolve-only': { type: 'boolean', default: false }, 'resolve-timeout': { type: 'string', default: '15000' }, help: { type: 'boolean', short: 'h' },
@@ -95,7 +97,7 @@ function outcome(result) {
 
 export async function savePaper(options, { resolve = resolvePaper, runClip = clip } = {}) {
 	const report = { schemaVersion: 1, query: options.query, startedAt: new Date().toISOString(), status: 'failed', saved: false, output: null,
-		limitations: ['Content checks do not prove full-text completeness.', 'Title matching is limited to the returned Crossref journal-article candidates.', 'Existing Vault notes are not overwritten or revalidated.'] };
+		limitations: ['Content checks do not prove full-text completeness.', 'Title matching is limited to the returned Crossref journal article and preprint candidates.', 'Existing Vault notes are not overwritten or revalidated.'] };
 	let reportPath;
 	try {
 		const preflight = clipOptions([options.htmlPath ?? 'https://example.com/preflight', ...options.forwardArgs]);

@@ -24,6 +24,37 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+it('scans images only on expansion and asks for write access only on explicit repair', async () => {
+	const requestPermission = vi.fn().mockResolvedValue('denied');
+	const png = 'images/Fig-1.png';
+	const source = 'https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0123456';
+	const checks = { integrity: {
+		schemaVersion: 1, quality: 'hd', source, markdownSha256: '0'.repeat(64), content: {},
+		files: [{ path: png, kind: 'display', size: 9, sha256: 'a'.repeat(64),
+			url: source.split('?')[0] + '/figure/image?download&size=large&id=10.1371/journal.pone.0123456.g001' }],
+	} };
+	const getFileHandle = vi.fn(async (name: string) => ({
+		getFile: async () => ({ size: 20, text: async () => name === 'checks.json' ? JSON.stringify(checks) : '![Fig 1](images/Fig-1.png)' }),
+	}));
+	const directory = { requestPermission, getFileHandle,
+		getDirectoryHandle: async () => { throw new DOMException('Missing', 'NotFoundError'); } };
+	const root = { ...handle, getDirectoryHandle: vi.fn().mockResolvedValue(directory) };
+	vi.mocked(getPaperDirectory).mockResolvedValue(root as never);
+	vi.stubGlobal('crypto', (await import('node:crypto')).webcrypto);
+	await import('./paper-library');
+	await vi.waitFor(() => expect(document.querySelectorAll('.archive-row')).toHaveLength(2));
+	expect(getFileHandle).not.toHaveBeenCalled();
+	const details = document.querySelector<HTMLDetailsElement>('.integrity-panel')!;
+	details.open = true;
+	await vi.waitFor(() => expect(details.textContent).toContain('integrityMissing'));
+	expect(root.getDirectoryHandle).toHaveBeenCalledWith('one');
+	expect(requestPermission).not.toHaveBeenCalled();
+	details.querySelectorAll('button')[1].click();
+	await vi.waitFor(() => expect(details.textContent).toContain('integrityPermission'));
+	expect(requestPermission).toHaveBeenCalledWith({ mode: 'readwrite' });
+	expect(request).not.toHaveBeenCalled();
+});
+
 it('renders metadata as text and filters immediately without reading files again', async () => {
 	await import('./paper-library');
 	await vi.waitFor(() => expect(document.querySelectorAll('.archive-row')).toHaveLength(2));

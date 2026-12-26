@@ -1,5 +1,10 @@
 # Unified paper command
 
+Use `npm run clip -- --check "path/to/paper.md"` to inspect an existing
+conversion or unpacked archive offline. Append `--repair-images` to restore
+eligible missing files and `--json` for machine-readable results.
+See [archive verification](paper-assets.md#verify-an-archive-or-restore-missing-images).
+
 Run from the repository root. The recommended entry point is now
 `npm run clip -- <input>`: supply a publisher URL, an extension-exported HTML
 file, or a directory of HTML/JSON pairs. Existing commands remain available.
@@ -172,6 +177,8 @@ no unified `--dry-run`: preview existing conversions without any writes using
 
 `npm run clip -- <input> --download-assets` saves images beside the Markdown and
 uses relative image paths. This is a network opt-in even for local HTML imports.
+With this flag, `--image-quality standard` keeps embedded sizes, `hd` prefers
+larger display copies and `hd-original` (default) also saves available TIFFs.
 Failures preserve the original URL, report `assets.status: partial`, and suggest
 `review-assets`; without `--vault` the paper can still be saved with exit `0`.
 With `--vault`, unresolved images instead prevent archiving and cause exit `1`. Existing Markdown

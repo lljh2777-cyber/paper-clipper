@@ -44,6 +44,7 @@ export const generalSettings: Settings = {
 	history: [],
 	ratings: [],
 	useDefaultPaperDirectory: true,
+	paperImageQuality: 'hd-original',
 	saveBehavior: 'savePaperDirectory',
 };
 

@@ -9,20 +9,26 @@ const converter = [
 	'utils/browser-polyfill.ts', 'utils/debug.ts', 'utils/filters.ts', 'utils/filters/markdown.ts',
 	'utils/string-utils.ts', 'utils/shared.ts', 'utils/resolver.ts', 'utils/storage-utils.ts',
 	'utils/template-compiler.ts', 'utils/publisher-figures.ts', 'utils/biorxiv.ts', 'utils/extended-paper-content.ts', 'utils/publication-date.ts', 'utils/image-sources.mjs', 'utils/image-sources.d.mts', 'utils/variables/selector.ts',
+	'utils/paper-integrity.mjs', 'utils/paper-integrity.d.mts',
+	'utils/publisher-rules.mjs', 'utils/publisher-rules.d.mts',
+	'utils/plos-citations.mjs', 'utils/plos-citations.d.mts',
+	'utils/paper-identity.mjs', 'utils/paper-identity.d.mts',
+	'utils/markdown-images.mjs', 'utils/markdown-images.d.mts',
+	'utils/image-policy.mjs', 'utils/image-policy.d.mts',
 	'utils/paper-math.mjs', 'utils/paper-math.d.mts',
 	'utils/cell-citations.mjs', 'utils/cell-citations.d.mts',
 	'utils/variables/prompt.ts',
 	'utils/variables/model.ts', 'utils/fixtures/templates/minimal.json',
 ];
 const modules = [
-	'install-paper-skill', 'resolve-paper', 'save-paper', 'fetch-page', 'clip-paper',
-	'import-papers', 'watch-exports', 'browser-queue', 'clip', 'archive-papers', 'paper-assets', 'paper-captions',
+	'install-paper-skill', 'in-app-browser', 'resolve-paper', 'save-paper', 'fetch-page', 'clip-paper',
+	'import-papers', 'watch-exports', 'browser-queue', 'clip', 'archive-papers', 'paper-assets', 'check-paper', 'paper-captions',
 	'accept-assets', 'accept-papers', 'paper-validation', 'paper-sections',
 ];
 const extras = ['build-cli', 'paper-markdown', 'paper-metadata', 'accept-math', 'accept-vault', 'accept-clip-vault'];
-const documents = ['browser-fetcher', 'browser-queue', 'clip', 'import-papers', 'watch-exports', 'paper-agent', 'paper-assets', 'paper-clipper', 'vault-archive'];
+const documents = ['browser-fetcher', 'browser-queue', 'in-app-browser', 'clip', 'import-papers', 'watch-exports', 'paper-agent', 'paper-assets', 'paper-clipper', 'vault-archive'];
 export const coreFiles = [
-	'LICENSE', '.gitignore',
+	'LICENSE', '.gitignore', 'scripts/in-app-paper.json',
 	...converter.map(file => `src/${file}`),
 	...modules.flatMap(name => [`scripts/${name}.mjs`, `scripts/${name}.test.mjs`]),
 	...extras.map(name => `scripts/${name}.mjs`),
@@ -56,13 +62,15 @@ export function corePackage(lock) {
 			build: 'npm run build:cli', 'build:cli': 'node scripts/build-cli.mjs',
 			paper: 'node scripts/save-paper.mjs', clip: 'node scripts/clip.mjs',
 			'paper:browser': 'node scripts/browser-queue.mjs',
+			'paper:in-app': 'node scripts/in-app-browser.mjs',
 			'clip:paper': 'node scripts/clip-paper.mjs', 'clip:import': 'node scripts/import-papers.mjs',
+			'paper:check': 'node scripts/check-paper.mjs',
 			'clip:watch': 'node scripts/watch-exports.mjs',
 			'test:inbox': 'npm run build:cli && node --test scripts/watch-exports.test.mjs',
 			'clip:vault': 'node scripts/archive-papers.mjs', 'fetch:browser': 'node scripts/fetch-page.mjs',
 			'install:paper-skill': 'node scripts/install-paper-skill.mjs',
 			test: 'npm run build:cli && node --test scripts/*.test.mjs',
-			'test:paper-skill': 'node --test scripts/install-paper-skill.test.mjs',
+			'test:paper-skill': 'node --test scripts/install-paper-skill.test.mjs scripts/in-app-browser.test.mjs',
 			'test:paper-agent': 'node --test scripts/resolve-paper.test.mjs scripts/save-paper.test.mjs',
 			'test:paper': 'node --test scripts/fetch-page.test.mjs scripts/clip-paper.test.mjs',
 			'test:vault': 'node --test scripts/archive-papers.test.mjs',

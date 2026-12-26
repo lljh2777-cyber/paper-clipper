@@ -1,7 +1,4 @@
 import browser from './utils/browser-polyfill';
-import * as highlighter from './utils/highlighter';
-import { removeExistingHighlights } from './utils/highlighter-overlays';
-import { loadSettings, generalSettings } from './utils/storage-utils';
 import { getDomain } from './utils/string-utils';
 import { extractContentBySelector as extractContentBySelectorShared } from './utils/shared';
 import Defuddle from 'defuddle';
@@ -40,7 +37,9 @@ async function captureDocumentForClip(document: Document, scope: 'all' | 'body' 
 
 	debugLog('Clipper', 'Initializing content script, generation', myGeneration);
 
-	let isHighlighterMode = false;
+	const readingTools = process.env.PAPER_CLIPPER_READING === 'true'
+		? (require('./reading-tools/content') as typeof import('./reading-tools/content')).installReadingTools()
+		: undefined;
 	const iframeId = 'obsidian-clipper-iframe';
 	const containerId = 'obsidian-clipper-container';
 
@@ -50,7 +49,7 @@ async function captureDocumentForClip(document: Document, scope: 'all' | 'body' 
 		cleanupResizeHandlers(document);
 		container.addEventListener('animationend', () => {
 			container.remove();
-			highlighter.repositionHighlights();
+			readingTools?.highlighter.repositionHighlights();
 		}, { once: true });
 	}
 
@@ -61,13 +60,14 @@ async function captureDocumentForClip(document: Document, scope: 'all' | 'body' 
 			return;
 		}
 
-		await ensureHighlighterCSS();
+		await ensurePanelCSS();
 
 		const container = document.createElement('div');
 		container.id = containerId;
 		container.classList.add('is-open');
 
 		const { clipperIframeWidth, clipperIframeHeight } = await browser.storage.local.get(['clipperIframeWidth', 'clipperIframeHeight']);
+		if (document.getElementById(containerId)) return; // Another open request finished while awaiting CSS or storage.
 		if (clipperIframeWidth) {
 			container.style.width = `${clipperIframeWidth}px`;
 		}
@@ -81,21 +81,21 @@ async function captureDocumentForClip(document: Document, scope: 'all' | 'body' 
 		iframe.src = browser.runtime.getURL('side-panel.html?context=iframe');
 		container.appendChild(iframe);
 
-		const resizeCallbacks = {
-			onResize: () => highlighter.repositionHighlights(),
-			onResizeEnd: () => highlighter.repositionHighlights(),
-		};
+		const resizeCallbacks = readingTools ? {
+			onResize: () => readingTools.highlighter.repositionHighlights(),
+			onResizeEnd: () => readingTools.highlighter.repositionHighlights(),
+		} : undefined;
 		addResizeHandle(document, container, 'w', resizeCallbacks);
 		addResizeHandle(document, container, 's', resizeCallbacks);
 		addResizeHandle(document, container, 'sw', resizeCallbacks);
 
 		document.body.appendChild(container);
 		updateSidebarWidth(document, container);
-		container.addEventListener('animationend', () => highlighter.repositionHighlights(), { once: true });
+		if (readingTools) container.addEventListener('animationend', () => readingTools.highlighter.repositionHighlights(), { once: true });
 	}
 
 	// Firefox
-	browser.runtime.sendMessage({ action: "contentScriptLoaded" });
+	if (readingTools) browser.runtime.sendMessage({ action: "contentScriptLoaded" });
 
 	interface ContentResponse {
 		sourceUrl: string;
@@ -119,7 +119,7 @@ async function captureDocumentForClip(document: Document, scope: 'all' | 'body' 
 		metaTags: { name?: string | null; property?: string | null; content: string | null }[];
 	}
 
-	let initializationPromise: Promise<void> = Promise.resolve();
+	const initializationPromise = readingTools?.ready ?? Promise.resolve();
 
 	browser.runtime.onMessage.addListener((request: any, sender, sendResponse) => {
 		// If a newer generation of this content script has been injected,
@@ -134,9 +134,10 @@ async function captureDocumentForClip(document: Document, scope: 'all' | 'body' 
 		}
 
 		if (request.action === "toggle-iframe") {
-			toggleIframe().then(() => {
-				sendResponse({ success: true });
-			});
+			toggleIframe().then(
+				() => sendResponse({ success: true }),
+				error => sendResponse({ success: false, error: String(error) })
+			);
 			return true;
 		}
 
@@ -188,7 +189,7 @@ async function captureDocumentForClip(document: Document, scope: 'all' | 'body' 
 			return true;
 		}
 
-		if (request.action === "saveMarkdownToFile") {
+		if (readingTools && request.action === "saveMarkdownToFile") {
 			flattenShadowDom(document).then(async () => {
 				try {
 					const defuddled = parseForClip(await captureDocumentForClip(document));
@@ -296,7 +297,7 @@ async function captureDocumentForClip(document: Document, scope: 'all' | 'body' 
 					extractedContent: extractedContent,
 					favicon: defuddled.favicon,
 					fullHtml: cleanedHtml,
-					highlights: highlighter.getHighlights(),
+					highlights: readingTools?.highlighter.getHighlights() ?? [],
 					image: defuddled.image,
 					language: defuddled.language || '',
 					parseTime: defuddled.parseTime,
@@ -308,10 +309,8 @@ async function captureDocumentForClip(document: Document, scope: 'all' | 'body' 
 					wordCount: defuddled.wordCount,
 					metaTags: defuddled.metaTags || []
 				};
-				if (defuddled.title) {
-					highlighter.setPageTitle(defuddled.title);
-				}
-				highlighter.updatePageDomainSettings({ site: defuddled.site, favicon: defuddled.favicon });
+				if (defuddled.title) readingTools?.highlighter.setPageTitle(defuddled.title);
+				readingTools?.highlighter.updatePageDomainSettings({ site: defuddled.site, favicon: defuddled.favicon });
 				sendResponse(response);
 			}).catch((error: unknown) => {
 				if (error instanceof Error && 'code' in error && error.code === 'formula-preservation') {
@@ -326,227 +325,31 @@ async function captureDocumentForClip(document: Document, scope: 'all' | 'body' 
 		} else if (request.action === "extractContent") {
 			const content = extractContentBySelector(request.selector, request.attribute, request.extractHtml);
 			sendResponse({ content: content });
-		} else if (request.action === "paintHighlights") {
-			ensureHighlighterCSS().then(() => highlighter.loadHighlights()).then(() => {
-				if (generalSettings.alwaysShowHighlights) {
-					highlighter.applyHighlights();
-				}
-				sendResponse({ success: true });
-			});
-			return true;
-		} else if (request.action === "setHighlighterMode") {
-			isHighlighterMode = request.isActive;
-			ensureHighlighterCSS();
-			highlighter.toggleHighlighterMenu(isHighlighterMode);
-			updateHasHighlights();
-			sendResponse({ success: true });
-			return true;
-		} else if (request.action === "getHighlighterMode") {
-			browser.runtime.sendMessage({ action: "getHighlighterMode" }).then(sendResponse);
-			return true;
-		} else if (request.action === "toggleHighlighter") {
-			ensureHighlighterCSS();
-			highlighter.toggleHighlighterMenu(request.isActive);
-			updateHasHighlights();
-			sendResponse({ success: true });
-		} else if (request.action === "highlightSelection") {
-			ensureHighlighterCSS();
-			highlighter.toggleHighlighterMenu(request.isActive);
-			const selection = window.getSelection();
-			if (selection && !selection.isCollapsed) {
-				highlighter.handleTextSelection(selection);
-			}
-			updateHasHighlights();
-			sendResponse({ success: true });
-		} else if (request.action === "highlightElement") {
-			ensureHighlighterCSS();
-			highlighter.toggleHighlighterMenu(request.isActive);
-			if (request.targetElementInfo) {
-				const { mediaType, srcUrl, pageUrl } = request.targetElementInfo;
-				
-				let elementToHighlight: Element | null = null;
-
-				// Function to compare URLs, handling both absolute and relative paths
-				const urlMatches = (elementSrc: string, targetSrc: string) => {
-					const elementUrl = new URL(elementSrc, pageUrl);
-					const targetUrl = new URL(targetSrc, pageUrl);
-					return elementUrl.href === targetUrl.href;
-				};
-
-				// Try to find the element using the src attribute
-				elementToHighlight = document.querySelector(`${mediaType}[src="${srcUrl}"]`);
-
-				// If not found, try with relative URL
-				if (!elementToHighlight) {
-					const relativeSrc = new URL(srcUrl).pathname;
-					elementToHighlight = document.querySelector(`${mediaType}[src="${relativeSrc}"]`);
-				}
-
-				// If still not found, iterate through all elements of the media type
-				if (!elementToHighlight) {
-					const elements = Array.from(document.getElementsByTagName(mediaType));
-					for (const el of elements) {
-						if (el instanceof HTMLImageElement || el instanceof HTMLVideoElement || el instanceof HTMLAudioElement) {
-							if (urlMatches(el.src, srcUrl)) {
-								elementToHighlight = el;
-								break;
-							}
-						}
-					}
-				}
-
-				if (elementToHighlight) {
-					highlighter.highlightElement(elementToHighlight);
-				} else {
-					console.warn('Could not find element to highlight. Info:', request.targetElementInfo);
-				}
-			}
-			updateHasHighlights();
-			sendResponse({ success: true });
-		} else if (request.action === "clearHighlights") {
-			highlighter.clearHighlights();
-			updateHasHighlights();
-			sendResponse({ success: true });
-		} else if (request.action === "getHighlighterState") {
-			browser.runtime.sendMessage({ action: "getHighlighterMode" })
-				.then(response => {
-					sendResponse(response);
-				})
-				.catch(error => {
-					console.error("Error getting highlighter mode:", error);
-					sendResponse({ isActive: false });
-				});
-			return true;
-		} else if (request.action === "getReaderModeState") {
-			sendResponse({ isActive: document.documentElement.classList.contains('obsidian-reader-active') });
 			return true;
 		}
-		return true;
+		return readingTools?.handleMessage(request, sendResponse);
 	});
 
 	function extractContentBySelector(selector: string, attribute?: string, extractHtml: boolean = false): string | string[] {
 		return extractContentBySelectorShared(document, selector, attribute, extractHtml);
 	}
 
-	function updateHasHighlights() {
-		const hasHighlights = highlighter.getHighlights().length > 0;
-		browser.runtime.sendMessage({ action: "updateHasHighlights", hasHighlights });
-	}
-
-	let highlighterCSSPromise: Promise<void> | null = null;
-	function ensureHighlighterCSS(): Promise<void> {
-		if (!highlighterCSSPromise) {
-			highlighterCSSPromise = new Promise<void>((resolve) => {
+	let panelCSS: Promise<void> | undefined;
+	function ensurePanelCSS(): Promise<void> {
+		if (readingTools) return readingTools.ensureHighlighterCSS();
+		if (!panelCSS) {
+			panelCSS = new Promise<void>((resolve, reject) => {
 				const link = document.createElement('link');
 				link.rel = 'stylesheet';
-				link.href = browser.runtime.getURL('highlighter.css');
+				link.href = browser.runtime.getURL('embedded.css');
 				link.onload = () => resolve();
-				link.onerror = () => resolve();
+				link.onerror = () => {
+					panelCSS = undefined;
+					reject(new Error('Could not load the embedded clipper stylesheet.'));
+				};
 				(document.head || document.documentElement).appendChild(link);
 			});
 		}
-		return highlighterCSSPromise;
+		return panelCSS;
 	}
-
-	async function initializeHighlighter() {
-		await loadSettings();
-
-		if (generalSettings.alwaysShowHighlights) {
-			const result = await browser.storage.local.get('highlights');
-			const allHighlights = (result.highlights || {}) as Record<string, unknown>;
-			if (allHighlights[window.location.href]) {
-				await ensureHighlighterCSS();
-			}
-		}
-
-		await highlighter.loadHighlights();
-		highlighter.setPageTitle(document.title);
-		updateHasHighlights();
-	}
-
-	// A ping should only report ready after settings and saved highlights have
-	// finished loading. This keeps the first lazy-loaded action from racing
-	// content-script initialization.
-	initializationPromise = initializeHighlighter().catch((error) => {
-		console.error('[Paper Clipper] Failed to initialize highlighter:', error);
-	});
-
-	// Expose highlighter API on window so reader-script.js (a separate
-	// webpack bundle injected when reader mode activates) can delegate
-	// all state operations to this single module instance. Without this,
-	// both bundles own a copy of highlighter.ts with independent mutable
-	// state — the bridge ensures one source of truth per tab.
-	window.__obsidianHighlighter = {
-		toggleHighlighterMenu: highlighter.toggleHighlighterMenu,
-		handleTextSelection: highlighter.handleTextSelection,
-		highlightElement: highlighter.highlightElement,
-		applyHighlights: highlighter.applyHighlights,
-		loadHighlights: highlighter.loadHighlights,
-		invalidateHighlightCache: highlighter.invalidateHighlightCache,
-		repositionHighlights: highlighter.repositionHighlights,
-		getHighlights: highlighter.getHighlights,
-		setPageUrl: highlighter.setPageUrl,
-		setPageTitle: highlighter.setPageTitle,
-		updatePageDomainSettings: highlighter.updatePageDomainSettings,
-		clearHighlights: highlighter.clearHighlights,
-		saveHighlights: highlighter.saveHighlights,
-		updateHighlighterMenu: highlighter.updateHighlighterMenu,
-		removeExistingHighlights,
-		ensureHighlighterCSS: () => { ensureHighlighterCSS(); },
-	} satisfies highlighter.HighlighterAPI;
-
-	// Call updateHasHighlights when the page loads
-	window.addEventListener('load', updateHasHighlights);
-
-	// Deactivate highlighter mode on unload
-	function handlePageUnload() {
-		if (isHighlighterMode) {
-			highlighter.toggleHighlighterMenu(false);
-			browser.runtime.sendMessage({ action: "highlighterModeChanged", isActive: false });
-			browser.storage.local.set({ isHighlighterMode: false });
-		}
-	}
-
-	window.addEventListener('beforeunload', handlePageUnload);
-
-	// Listen for custom events from the reader script
-	document.addEventListener('obsidian-reader-init', async () => {
-		// Find the highlighter button
-		const button = document.querySelector('[data-action="toggle-highlighter"]');
-		if (button) {
-			// Handle highlighter button clicks
-			button.addEventListener('click', async (e) => {
-				try {
-					// First try to get the tab ID from the background script
-					const response = await browser.runtime.sendMessage({ action: "ensureContentScriptLoaded" });
-					
-					let tabId: number | undefined;
-					if (response && typeof response === 'object') {
-						tabId = (response as { tabId: number }).tabId;
-					}
-
-					// If we didn't get a tab ID, try to get it from the background script
-					if (!tabId) {
-						try {
-							const response = await browser.runtime.sendMessage({ action: "getActiveTab" }) as { tabId?: number; error?: string };
-							if (response && !response.error && response.tabId) {
-								tabId = response.tabId;
-							}
-						} catch (error) {
-							console.error('[Content] Failed to get tab ID from background script:', error);
-						}
-					}
-
-					if (tabId) {
-						await browser.runtime.sendMessage({ action: "toggleHighlighterMode", tabId });
-					} else {
-						console.error('[Content]','Could not determine tab ID');
-					}
-				} catch (error) {
-					console.error('[Content]','Error in toggle flow:', error);
-				}
-			});
-		}
-	});
-
 })();

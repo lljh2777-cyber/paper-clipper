@@ -1,4 +1,4 @@
-import { PropertyType } from '../types/types';
+import { PROPERTY_TYPES, PropertyType } from '../types/types';
 import { generalSettings, saveSettings } from '../utils/storage-utils';
 import { createElementWithClass, createElementWithHTML } from '../utils/dom-utils';
 import { initializeIcons, getPropertyTypeIcon } from '../icons/icons';
@@ -90,7 +90,7 @@ function createPropertyTypeListItem(propertyType: PropertyType, usageCount: numb
 
 	const select = document.createElement('select') as HTMLSelectElement;
 	select.className = 'property-type';
-	['text', 'multitext', 'number', 'checkbox', 'date', 'datetime'].forEach(type => {
+	PROPERTY_TYPES.forEach(type => {
 		const option = document.createElement('option');
 		option.value = type;
 		const messageKey = `propertyType${type.charAt(0).toUpperCase() + type.slice(1)}`;
