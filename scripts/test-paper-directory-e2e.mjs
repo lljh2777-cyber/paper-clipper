@@ -11,6 +11,9 @@ import { openSavePage } from './fixtures/manual-save.mjs';
 // A synthetic picker returns a real OPFS handle. Native OS picker consent still needs manual QA.
 const directory = await mkdtemp(path.join(tmpdir(), 'paper-directory-qa-'));
 const extension = process.argv[2] ? path.resolve(process.argv[2]) : fileURLToPath(new URL('../dev', import.meta.url));
+const labels = JSON.parse(await readFile(path.join(extension, '_locales/zh_CN/messages.json'), 'utf8'));
+const folderAction = labels.savePaperDirectory.message;
+const folderButton = surface => surface.getByRole('button', { name: folderAction, exact: true });
 const context = await chromium.launchPersistentContext(path.join(directory, 'profile'), {
 	channel: 'chromium', headless: true,
 	args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
@@ -67,10 +70,12 @@ try {
 	const markdown = `# English source\n\n![Figure](${smallImage})\n\nCaption.`;
 	await popup.locator('#note-name-field').fill('Synthetic paper');
 	await popup.locator('#note-content-field').fill(markdown);
-	assert.equal(await popup.locator('#clip-btn').innerText(), '保存正文（.md）和图片到本地文件夹');
+	const saveButton = folderButton(popup);
+	assert.equal(await saveButton.innerText(), labels.paperSaveToFolderShort.message);
+	assert.equal(await saveButton.getAttribute('title'), folderAction);
 	let releasePopupImage;
 	imageGate = new Promise(resolve => { releasePopupImage = resolve; });
-	const popupSave = await openSavePage(context, () => popup.locator('#clip-btn').click());
+	const popupSave = await openSavePage(context, () => saveButton.click());
 	popupSave.page.on('pageerror', error => errors.push(error.message));
 	await popupSave.page.locator('#save-status').filter({ hasText: '正在下载图片' }).waitFor();
 	assert.equal(await popupSave.page.evaluate(async () => (await chrome.tabs.getCurrent()).active), false);
@@ -82,7 +87,7 @@ try {
 	await worker.evaluate(url => chrome.tabs.create({ url, active: false }), `${origin}/popup.html`);
 	popup = await reopening;
 	popup.on('pageerror', error => errors.push(error.message));
-	await popup.locator('#paper-save-methods').filter({ hasText: '本篇已用方式：保存正文（.md）和图片到本地文件夹' }).waitFor();
+	await popup.locator('#paper-save-methods').filter({ hasText: labels.paperSaveMethods.message.replace('$1', folderAction) }).waitFor();
 	assert.equal(await popup.locator('#paper-save-details').evaluate(el => el.open), false);
 	await popup.waitForFunction(() => document.querySelector('#note-content-field')?.value.includes('Synthetic paper body.'));
 	await popup.locator('#note-name-field').fill('Synthetic paper');
@@ -158,7 +163,7 @@ try {
 	assert.equal(await popup.locator('#more-dropdown .menu-item').count(), 4);
 	assert.equal(await popup.locator('#copy-bibtex').count(), 1);
 
-	await popup.locator('#paper-save-methods').filter({ hasText: '保存正文（.md）和图片到本地文件夹 · Markdown' }).waitFor();
+	await popup.locator('#paper-save-methods').filter({ hasText: folderAction + ' · ' + labels.paperMethodMarkdownSaved.message }).waitFor();
 	await popup.setViewportSize({ width: 350, height: 540 });
 	const bodyBox = await popup.locator('#note-content-field').boundingBox();
 	const buttonBox = await popup.locator('#clip-btn').boundingBox();
@@ -290,7 +295,7 @@ try {
 			page.on('pageerror', error => errors.push(error.message));
 			return { page, closed: new Promise(resolve => page.once('close', resolve)) };
 		});
-		await embedded.locator('#clip-btn').filter({ hasText: '保存正文（.md）和图片到本地文件夹' }).click();
+		await folderButton(embedded).click();
 		const save = await next.catch(async error => {
 			await article.screenshot({ path: path.join(directory, 'embedded-failure.png') });
 			throw new Error(`Save tab did not open (button: ${await embedded.locator('#clip-btn').innerText()}, errors: ${errors.join(', ')}): ${await embedded.locator('#image-archive-status').textContent()}`, { cause: error });
