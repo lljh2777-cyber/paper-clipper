@@ -155,7 +155,11 @@ export async function importPapers(options, { log = console.log } = {}) {
 	const report = {
 		schemaVersion: 1, input: options.input, outputDir: options.outputDir,
 		startedAt: new Date().toISOString(), status: 'running', discovered: inputs.length,
-		options: { overwrite: options.overwrite, downloadAssets: Boolean(options.downloadAssets), imageQuality: options.imageQuality, minWords: options.minWords, requiredSections: options.requiredSections, timeout: options.timeout, template: options.template ?? 'minimal' },
+		options: {
+			overwrite: options.overwrite, downloadAssets: Boolean(options.downloadAssets),
+			...(options.imageQuality !== undefined && { imageQuality: options.imageQuality }),
+			minWords: options.minWords, requiredSections: options.requiredSections, timeout: options.timeout, template: options.template ?? 'minimal',
+		},
 		counts: { success: 0, incomplete: 0, failed: 0, skipped: 0 }, items: [],
 	};
 	const persist = () => writeFile(reportPath, JSON.stringify(report, null, 2) + '\n', 'utf8');

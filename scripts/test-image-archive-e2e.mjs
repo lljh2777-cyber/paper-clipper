@@ -13,6 +13,8 @@ import { checkPlosFigureSave } from './fixtures/plos-figure-save.mjs';
 // Browser plugin not available: exercise the built extension in isolated Playwright.
 const directory = await mkdtemp(path.join(tmpdir(), 'paper-image-zip-qa-'));
 const extension = path.resolve('dev');
+const messages = JSON.parse(await readFile(path.join(extension, '_locales/en/messages.json'), 'utf8'));
+const fallbackMessage = messages.paperSaveImageFallback.message.replace('$1', '1');
 const context = await chromium.launchPersistentContext(path.join(directory, 'profile'), {
 	channel: 'chromium', headless: true, acceptDownloads: true,
 	args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
@@ -51,9 +53,10 @@ try {
 		await save.page.locator('#save-status[data-warning="true"]').waitFor();
 		await save.page.waitForFunction(async () => (await chrome.tabs.getCurrent()).active && (await chrome.storage.session.get('paperSaveLastResult')).paperSaveLastResult?.id === location.hash.slice(1));
 		assert.equal(await save.page.evaluate(async () => (await chrome.tabs.getCurrent()).active), true);
-		assert.match(await save.page.locator('#save-status').innerText(), /Saved, but review is needed/);
+		const status = await save.page.locator('#save-status').innerText();
+		assert.match(status, /Saved, but review is needed/);
 		assert.equal(await save.page.locator('#retry-save').isVisible(), false);
-		if (fallback) assert.match(await save.page.locator('#save-status').innerText(), /fell back to the original page image/);
+		assert.equal(status.includes(fallbackMessage), fallback, status);
 		assert.equal(await worker.evaluate(async () => (await chrome.storage.session.get('paperSaveLastResult')).paperSaveLastResult.state), 'saved-warning');
 		await Promise.all([
 			save.closed,

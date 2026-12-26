@@ -48,7 +48,16 @@ export async function checkPlosFigureSave(context, worker, origin, png) {
 		}), true);
 	}
 	mode = 'valid';
-	await Promise.all([save.page.waitForEvent('close', { timeout: 30_000 }), retry.click()]);
+	// This page only offers an inline image. HD mode keeps the saved result open for review.
+	await retry.click();
+	await save.page.locator('#save-status[data-warning="true"]').waitFor();
+	const hd = save.page.locator('#save-integrity [data-state="attention"]').filter({ hasText: 'High resolution' });
+	assert.match(await hd.locator('dd').innerText(), /0\/1/);
+	await save.page.waitForFunction(async () => {
+		const { paperSaveLastResult } = await chrome.storage.session.get('paperSaveLastResult');
+		return paperSaveLastResult?.id === location.hash.slice(1) && paperSaveLastResult.state === 'saved-warning';
+	});
+	await save.page.close();
 	assert.deepEqual(visited, [image, target]);
 	const result = await worker.evaluate(async () => {
 		const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('PLOS');

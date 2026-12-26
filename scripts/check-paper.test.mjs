@@ -44,6 +44,19 @@ test('source checks count repeated citation targets and reference text, excludin
 	assert.equal(inspectContent(parseHTML('<html></html>').document, source, md).sections.state, 'unchecked');
 });
 
+test('integrity reports round-trip through JSON without recovery URLs or optional image metadata', async () => {
+	const local = 'http://127.0.0.1/article';
+	const manifest = await createIntegrity(local, 'hd', {}, note, [await imageRecord(local, file, local + '/fig.png', png)]);
+	const checked = await checkIntegrity(manifest, note, { read: async () => png });
+	for (const report of [manifest, checked]) {
+		assert.equal(report.status, 'pass');
+		assert.equal(report.metrics.displays.matched, 1);
+		assert.equal(Object.hasOwn(report, 'source'), false);
+		assert.equal(Object.hasOwn(report.files[0], 'url'), false);
+		assert.deepEqual(JSON.parse(JSON.stringify(report)), report);
+	}
+});
+
 test('checks a raw conversion and re-downloads a missing file using the selected public URL, never the final redirect', async () => {
 	const dir = await create(), output = path.join(dir, 'paper.md');
 	const localized = await localizeImages('![Fig 1](' + image('inline') + ')', { output, url: source, imageQuality: 'hd',

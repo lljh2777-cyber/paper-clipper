@@ -99,6 +99,9 @@ export async function imageRecord(source, path, url, bytes, quality = {}) {
 }
 
 const stem = path => path.replace(/\.[^.]+$/, '');
+// Keep returned reports identical to their JSON when recovery URLs or image metadata are unavailable.
+const definedFields = record => Object.fromEntries(Object.entries(record).filter(([, value]) => value !== undefined));
+
 function summarize(base, links, files, changed, restored = []) {
 	const valid = files.filter(f => f.state === 'ok');
 	const found = new Set(valid.filter(f => f.kind === 'display').map(f => f.path));
@@ -119,7 +122,8 @@ function summarize(base, links, files, changed, restored = []) {
 	};
 	const attention = changed || files.length !== valid.length || Object.values(metrics).some(m => m.state === 'attention');
 	return {
-		...base, files, changed, metrics, status: attention ? 'attention' : Object.values(metrics).some(m => m.state === 'pass') ? 'pass' : 'unchecked',
+		...definedFields(base), files: files.map(definedFields), changed, metrics,
+		status: attention ? 'attention' : Object.values(metrics).some(m => m.state === 'pass') ? 'pass' : 'unchecked',
 		bytes: valid.reduce((n, f) => n + f.size, 0),
 		...(widths.length && { widthMin: Math.min(...widths), widthMax: Math.max(...widths) }),
 		missing: missing.map(f => f.path), conflicts: files.filter(f => f.state === 'conflict').map(f => f.path),
