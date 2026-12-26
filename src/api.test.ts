@@ -1,4 +1,5 @@
-// @vitest-environment jsdom
+// @vitest-environment node
+import './utils/fixtures/cli-dom';
 
 import { parseHTML } from 'linkedom';
 import { describe, expect, test } from 'vitest';
