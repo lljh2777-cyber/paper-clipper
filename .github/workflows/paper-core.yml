@@ -40,6 +40,19 @@ jobs:
         run: cargo test --locked -p paper-archive
       - name: Build and smoke-test the release CLI
         run: cargo run --locked --release -p paper-archive -- --help
+      - name: Build the loopback image replay worker
+        run: cargo build --release --locked -p paper-archive --example replay
+      - name: Set up Node for transport comparisons
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install dependencies for the TypeScript reference
+        working-directory: .
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Compare both image engines on loopback
+        working-directory: .
+        run: node --test rust/bench/transfers.test.mjs
 
   browser-queue:
     name: Browser queue / Chromium / synthetic

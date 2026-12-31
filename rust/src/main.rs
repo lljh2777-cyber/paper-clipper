@@ -2,19 +2,19 @@
 
 mod bundle;
 mod check;
-mod images;
-mod local;
+use paper_archive::{download, images, local};
 
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 use std::{env, path::PathBuf, process::ExitCode};
 
-const HELP: &str = "paper-archive — offline Paper Clipper archives
+const HELP: &str = "paper-archive — Paper Clipper archives
   paper-archive check   <paper.md | directory> [--json]
   paper-archive check   <directory> <directory> ...
   paper-archive find    <library> <DOI>
   paper-archive archive <Chrome directory> <library>
   paper-archive zip     <Chrome directory> <new.zip>
+  paper-archive images  <cache directory | off>  (internal image worker)
 
 Results are JSON. Exit codes: 0 success or duplicate, 2 attention, 1 error.";
 
@@ -58,6 +58,15 @@ fn main() -> ExitCode {
     if args.is_empty() || matches!(args[0].as_str(), "--help" | "-h") {
         println!("{HELP}");
         return ExitCode::SUCCESS;
+    }
+    if let [command, cache] = args.as_slice()
+        && command == "images"
+    {
+        return if download::serve(cache, None).is_ok() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
     }
     match run(&args) {
         Ok(value) => {

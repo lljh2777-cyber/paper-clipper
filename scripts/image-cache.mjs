@@ -8,7 +8,11 @@ import { imageLimits } from '../src/utils/image-policy.mjs';
 const root = fileURLToPath(new URL('../output/image-cache-v1/', import.meta.url));
 const headerSize = 512;
 
-export function diskImageCache(directory = process.env.PAPER_CLIPPER_IMAGE_CACHE || root) {
+export function imageCachePath() {
+	return process.env.PAPER_CLIPPER_IMAGE_CACHE || root;
+}
+
+export function diskImageCache(directory = imageCachePath()) {
 	if (directory === 'off') return;
 	const file = slot => path.join(directory, slot + '.pcache');
 	async function read(slot, header) {

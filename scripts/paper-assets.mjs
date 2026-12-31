@@ -7,6 +7,7 @@ import path from 'node:path';
 import { accessChallenge, createImageRange, createImageTransfer } from '../src/utils/image-transfer.mjs';
 import { cacheLifetime } from '../src/utils/image-cache.mjs';
 import { diskImageCache } from './image-cache.mjs';
+import { withImageEngine } from './rust-images.mjs';
 import { indexMarkdown, imageDestinations, localizeMarkdownImages } from '../src/utils/markdown-images.mjs';
 import { parseFragment } from 'parse5';
 import { collectImageSources, figureLinksForImages, defaultImageQuality, isImageQuality } from '../src/utils/image-sources.mjs';
@@ -171,7 +172,15 @@ export function parseImageQuality(values) {
 	return values['download-assets'] ? quality ?? defaultImageQuality : undefined;
 }
 
-export async function localizeImages(markdown, { output, url, timeout = assetLimits.timeout, document, imageQuality = defaultImageQuality, imageSources = document ? collectImageSources(document, url) : {} }, { download = fetchImage, limits = assetLimits, session = imageSession() } = {}) {
+export async function localizeImages(markdown, options, { download, limits = assetLimits, session = imageSession() } = {}) {
+	return withImageEngine(download, async engine => {
+		const result = await localize(markdown, options, engine ?? fetchImage, limits, session);
+		if (!download || download === fetchImage) result.report.transfer = session.stats;
+		return result;
+	});
+}
+
+async function localize(markdown, { output, url, timeout = assetLimits.timeout, document, imageQuality = defaultImageQuality, imageSources = document ? collectImageSources(document, url) : {} }, download, limits, session) {
 	if (!isImageQuality(imageQuality)) throw new Error('Unknown image quality.');
 	const index = indexMarkdown(markdown, htmlImages);
 	const { images } = index;
@@ -256,6 +265,5 @@ export async function localizeImages(markdown, { output, url, timeout = assetLim
 	}
 	markdown = localizeMarkdownImages(markdown, url, index, destinations, figureLinks);
 	if (report.failed) report.status = 'partial';
-	if (download === fetchImage) report.transfer = session.stats;
 	return { markdown, report, records };
 }

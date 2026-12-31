@@ -147,6 +147,13 @@ Users manage old run and attachment directories separately from the cache.
 
 ## Download limits and recovery
 
+The CLI and Skill use the TypeScript downloader by default. In a source checkout
+you can build `paper-archive` with `cargo build --locked --release --manifest-path rust/Cargo.toml`
+and set `PAPER_CLIPPER_IMAGE_ENGINE=rust` in the calling process to use the Rust
+worker for image saves and repairs. Set it to `typescript` to switch back.
+Both use the same cache format and publication rules. Chrome keeps its own
+browser downloader and cache. The standalone core export works without Rust.
+
 Chrome, the CLI and the Skill use the same image policy. Within a save or
 repair, requests to a single origin run one at a time with at least 500 ms
 between starts. The extension can work on three distinct origins at once.

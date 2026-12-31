@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { checkIntegrity, imagePath, integrityRows, readInventory } from '../src/utils/paper-integrity.mjs';
 import { fetchImage, imageSession } from './paper-assets.mjs';
+import { withImageEngine } from './rust-images.mjs';
 
 async function readRegular(file, limit) {
 	const stat = await lstat(file);
@@ -11,7 +12,12 @@ async function readRegular(file, limit) {
 	return readFile(file);
 }
 
-export async function checkPaper(target, { repair = false, download = fetchImage } = {}) {
+export async function checkPaper(target, { repair = false, download } = {}) {
+	if (repair) return withImageEngine(download, engine => inspectPaper(target, true, engine ?? fetchImage));
+	return inspectPaper(target, false);
+}
+
+async function inspectPaper(target, repair, download) {
 	const session = repair ? imageSession() : undefined;
 	const input = path.resolve(target), info = await lstat(input);
 	if (!info.isDirectory() && !info.isFile()) throw new Error('Expected a regular Markdown file or an archive folder.');

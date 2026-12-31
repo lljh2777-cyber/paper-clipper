@@ -19,7 +19,7 @@ export function cacheLifetime(control, age) {
 
 // Never persist credentials, query strings or redirect destinations. The only
 // query-based exception is the public PLOS article and its own numbered figure.
-async function cacheKey(source, value, tiff) {
+export async function cacheKey(source, value, tiff) {
 	const page = new URL(source), url = new URL(value);
 	if ([page, url].some(u => u.protocol !== 'https:' || u.username || u.password || u.port)) return;
 	if (page.search && (page.hostname !== 'journals.plos.org' || !recoverySource(source) ||

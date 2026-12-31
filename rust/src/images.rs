@@ -53,7 +53,12 @@ pub fn matches_format(name: &str, data: &[u8]) -> bool {
         Some("jpg") => data.len() >= 4 && data.starts_with(&[255, 216, 255]),
         Some("gif") => data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a"),
         Some("webp") => data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP"),
-        Some("avif") => matches!(data.get(4..12), Some(b"ftypavif" | b"ftypavis")),
+        Some("avif") => {
+            data.get(4..8) == Some(b"ftyp")
+                && data[8..data.len().min(32)]
+                    .windows(4)
+                    .any(|brand| matches!(brand, b"avif" | b"avis"))
+        }
         Some("tif") => tiff(data),
         _ => false,
     }

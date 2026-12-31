@@ -25,6 +25,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 // Each path must independently request every fixture. Never read, replace
 // or populate the user's persistent download cache during a replay.
 process.env.PAPER_CLIPPER_IMAGE_CACHE = 'off';
+process.env.PAPER_CLIPPER_IMAGE_ENGINE = 'typescript';
 
 async function recordedSample(directory) {
 	const dir = resolve(directory);
@@ -84,7 +85,10 @@ async function replay(sample, route, save) {
 			return localFetch(url, options);
 		})];
 	try {
-		const result = await save(imageResponse);
+		const useRust = values['rust-images'] && (route === 'Skill' || route === 'CLI');
+		const result = useRust
+			? await (await import('../rust/bench/loopback.mjs')).replayImages(sample.responses.keys(), lookup, () => save(imageResponse))
+			: await save(imageResponse);
 		assert.deepEqual(requests.sort().map(sha256), [...sample.responses.keys()].sort().map(sha256),
 			route + ' requested wrong or duplicate assets (' + requests.length + '/' + sample.responses.size + ')');
 		return result;
@@ -149,16 +153,18 @@ async function runSample(sample, run) {
 }
 
 const { values } = parseArgs({ options: {
+	'rust-images': { type: 'boolean' },
 	replay: { type: 'string' }, 'compare-cli': { type: 'string' }, corpus: { type: 'string' }, help: { type: 'boolean', short: 'h' },
 } });
 if (values.help) {
-	console.log('node scripts/test-paper-parity.mjs [--corpus <directory> | --replay <PLOS Skill run directory> [--compare-cli <CLI directory>]]');
+	console.log('node scripts/test-paper-parity.mjs [--rust-images] [--corpus <directory> | --replay <PLOS Skill run directory> [--compare-cli <CLI directory>]]');
 } else {
 	const parent = join(root, 'output/paper-parity');
 	await mkdir(parent, { recursive: true });
 	const run = await mkdtemp(join(parent, 'run-'));
 	const report = { schemaVersion: 1, mode: values.corpus ? 'corpus' : values.replay ? 'recorded' : 'synthetic', status: 'failed', cases: [] };
 	console.log('Paper parity:', run);
+	if (values['rust-images']) report.imageEngine = 'rust';
 	try {
 		const cli = values['compare-cli'];
 		if (values.replay === '' || cli === '' || (cli && !values.replay)) throw new Error('Provide a Skill directory with --replay before --compare-cli.');

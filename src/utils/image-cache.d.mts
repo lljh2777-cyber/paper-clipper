@@ -18,4 +18,5 @@ export interface ImageCache {
 	cooldown: { read(origin: string): Promise<number | undefined>; write(origin: string, until: number): Promise<void> };
 }
 export function createImageCache(storage?: ImageStorage, now?: () => number): ImageCache | undefined;
+export function cacheKey(source: string, url: string, tiff: boolean): Promise<string | undefined>;
 export function cacheLifetime(control?: string | null, age?: string | null): number;

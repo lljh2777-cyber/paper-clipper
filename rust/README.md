@@ -1,9 +1,8 @@
 # Paper Archive
 
-This optional Rust CLI works with files already saved by Paper Clipper. Chrome,
-the Node CLI and the Skill keep their existing capture and download paths.
-The native program makes no network requests. It does not need a browser or
-a Node runtime.
+This optional Rust program checks and archives saved papers offline. Its
+separate `images` command is a network worker for the Node CLI and Skill.
+All three capture paths still work without Rust.
 
 ## Build and verify
 
@@ -24,7 +23,7 @@ Cargo uses the committed application lockfile. After downloading the locked
 dependencies once, add `--offline` to Cargo builds and tests. Tests create
 fresh fixtures under the repository's ignored `output/rust-tests/` folder.
 
-## Commands
+## Offline commands
 
 Run these examples from the repository root after a release build.
 
@@ -67,7 +66,73 @@ indicates a command, input or I/O error. Recovery URLs and download eligibility
 stay with the publisher rules in the existing [image checker](../docs/paper-assets.md).
 Use `node scripts/check-paper.mjs <path> --repair-images` for intentional repairs.
 
-## Offline comparison
+## Opt into Rust image downloads
+
+Build the release executable as shown above. In the terminal launching the
+CLI or the Skill, set the engine for the current process. From the repository
+root, a PowerShell session can use a retained capture like this.
+
+```powershell
+$env:PAPER_CLIPPER_IMAGE_ENGINE = 'rust'
+node scripts/save-paper.mjs '10.1234/example' --html 'run/capture/paper.html' --download-assets --output-dir 'output/resumed'
+$env:PAPER_CLIPPER_IMAGE_ENGINE = 'typescript'
+```
+
+The setting also applies to `scripts/check-paper.mjs --repair-images`. Chrome
+continues to use the browser transport. An explicit Rust selection requires
+the release binary in this checkout. A failed worker does not trigger a second
+download via Node. The default TypeScript path never starts a native process.
+
+Node selects renditions and TIFF companions, derives privacy-filtered cache
+keys, enforces the paper budget and writes Markdown and image records. A single
+worker per paper accepts JSON lines on stdin and returns a JSON header followed
+by the declared number of raw image bytes. It rejects credentials and nonpublic
+destinations at each hop, checks DNS answers before connecting, disables proxies
+and automatic redirects, and sends no browser cookies. It limits each response
+to 20 MiB and verifies the MIME type and image signature.
+
+Both downloaders follow the [download limits and recovery rules](../docs/paper-assets.md#download-limits-and-recovery).
+They share `output/image-cache-v1/` or the directory set by
+`PAPER_CLIPPER_IMAGE_CACHE`. Set that variable to `off` to disable persistent
+images and cooldowns. The 512 slots hold up to 256 MiB of image data, with a
+maximum lifetime of 24 hours. A validated byte prefix can resume during retries
+of the current URL. After restarting, only completed files can be reused.
+
+### Offline transport tests and measurements
+
+From the repository root with project dependencies installed, build the
+loopback-only example and run the synthetic fault tests. The example routes
+each URL, including redirects, to a local server by its SHA-256 digest.
+
+```sh
+cargo build --release --locked --manifest-path rust/Cargo.toml --example replay
+node --test rust/bench/transfers.test.mjs
+```
+
+With a local [publisher corpus](../docs/paper-parity.md) and the current CLI
+and Chrome development build, run both parity checks and use fresh benchmark
+output directories. Keep all captures, request plans and caches private.
+
+```sh
+node scripts/test-paper-parity.mjs --corpus output/publisher-corpus
+node scripts/test-paper-parity.mjs --corpus output/publisher-corpus --rust-images
+python3 rust/bench/downloads.py output/publisher-corpus output/download-engines
+python3 rust/bench/downloads.py output/publisher-corpus output/download-integrated --integrated
+```
+
+The benchmark requires Python 3.10+ on Windows or Linux with GNU time. It
+checks MIME, length, SHA-256 and actual requests on cold and warm saves, on
+cross-engine reuse and when the last asset of each paper is missing. The
+default run times separate processes for Node and native Rust, with Rust cache
+keys prepared by the shared JS policy before timing. The `--integrated` run
+requires `psutil`. It measures the Node caller including worker startup and
+pipe transfers, sampling the combined resident memory of parent and child
+approximately every 5 ms. Shared pages can count twice and short peaks may be
+missed. Both modes include per-origin pacing and digest checks, excluding the
+server, HTML conversion, browser and final archive writes. See `downloads.json`
+for individual runs and median times.
+
+## Offline archive comparison
 
 Use an authorized, local [eight-paper corpus replay](../docs/paper-parity.md).
 From the repository root, pass its successful run directory and a new output
