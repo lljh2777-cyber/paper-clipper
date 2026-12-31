@@ -2,6 +2,7 @@
 //! The caller retains the original fragment for unsupported markup.
 
 use html5gum::{DefaultEmitter, HtmlString, StartTag, Token, Tokenizer};
+use std::borrow::Cow;
 use std::fmt::Write;
 
 const MARKER: &str = "PCPROSEBLOCK";
@@ -11,7 +12,7 @@ const LIMIT: usize = 4 * 1024 * 1024;
 struct Prose {
     start: usize,
     markdown: String,
-    closing: Option<String>,
+    closing: Option<Cow<'static, str>>,
     inner: usize,
     raw: bool,
 }
@@ -34,7 +35,8 @@ impl Prose {
                 return None;
             }
             self.markdown.push('[');
-            format!("]({})", href.replace('(', "\\(").replace(')', "\\)"))
+            let href = href.replace('(', "\\(").replace(')', "\\)");
+            Cow::Owned(format!("]({href})"))
         } else if tag.attributes.is_empty() {
             let (open, close) = match name {
                 b"b" | b"strong" => ("**", "**"),
@@ -45,7 +47,7 @@ impl Prose {
             };
             self.raw = open.starts_with('<');
             self.markdown.push_str(open);
-            close.to_owned()
+            Cow::Borrowed(close)
         } else {
             return None;
         };
@@ -86,24 +88,32 @@ impl Prose {
                 && trimmed
                     .trim_start_matches(|c: char| c.is_ascii_digit())
                     .starts_with(". ")
-            || text.contains(['<', '>', '\0'])
         {
             return None;
         }
-        for ch in text.chars() {
-            match ch {
-                ' ' | '\t' | '\r' | '\n' => {
+        // Copy ordinary prose in runs. Only ASCII bytes split a run, so every
+        // slice boundary is also a UTF-8 boundary.
+        let mut start = 0;
+        for (i, byte) in text.bytes().enumerate() {
+            match byte {
+                b'<' | b'>' | 0 => return None,
+                b' ' if i > start && text.as_bytes()[i - 1] != b' ' => continue,
+                b' ' | b'\t' | b'\r' | b'\n' => {
+                    self.markdown.push_str(&text[start..i]);
                     if !self.markdown.is_empty() && !self.markdown.ends_with(' ') {
                         self.markdown.push(' ');
                     }
                 }
-                '\\' | '*' | '\u{60}' | '[' | ']' | '_' => {
+                b'\\' | b'*' | b'\x60' | b'[' | b']' | b'_' => {
+                    self.markdown.push_str(&text[start..i]);
                     self.markdown.push('\\');
-                    self.markdown.push(ch);
+                    self.markdown.push(char::from(byte));
                 }
-                _ => self.markdown.push(ch),
+                _ => continue,
             }
+            start = i + 1;
         }
+        self.markdown.push_str(&text[start..]);
         Some(())
     }
 }
@@ -230,7 +240,8 @@ pub fn render(html: &str) -> Option<Vec<u8>> {
                 } else {
                     reduced.push_str(gap);
                     write!(reduced, "<p>{MARKER}{}END</p>", fragments.len()).ok()?;
-                    fragments.push(body.to_owned());
+                    p.markdown.truncate(body.len());
+                    fragments.push(p.markdown);
                 }
                 last = tag.span.end;
                 bytes += last.checked_sub(p.start)?;
@@ -309,6 +320,13 @@ mod tests {
         );
         assert_eq!(result[2], 2);
     }
+    #[test]
+    fn preserve_utf8_runs_and_collapse_spaces_across_inline_tags() {
+        let result = plan("<p>  α\t β   *中_[1]  <i>文</i>\n λ 🙂 </p><p>A  B</p>");
+        assert_eq!(result[1][0], "α β \\*中\\_\\[1\\] *文* λ 🙂\n\nA B");
+        assert_eq!(result[2], 2);
+    }
+
     #[test]
     fn leave_sensitive_contexts_intact() {
         for value in [

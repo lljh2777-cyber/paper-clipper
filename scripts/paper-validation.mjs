@@ -17,8 +17,29 @@ const words = value => value.trim().split(/\s+/).filter(Boolean).length;
 const unnumbered = value => value.replace(/^\d+(?:\.\d+)*[.)]?\s*/, '');
 const canonical = value => value.replace(/\s+/g, ' ').trim().toLowerCase();
 
+const ignored = 'script, style, noscript, template, [hidden], [aria-hidden="true"]';
+
+// Walk text nodes without changing the source used for metadata, figures and
+// integrity checks. Skip whole hidden subtrees, including deeply nested ones.
+function pageText(body, hidden) {
+	const parts = [];
+	for (let node = body.firstChild; node;) {
+		if (!hidden.has(node)) {
+			if (node.nodeType === 3) parts.push(node.data);
+			if (node.firstChild) {
+				node = node.firstChild;
+				continue;
+			}
+		}
+		while (node !== body && !node.nextSibling) node = node.parentNode;
+		node = node === body ? null : node.nextSibling;
+	}
+	return parts.join('');
+}
+
 export function inspectHtml(html, finalUrl) {
-	const { document } = parseHTML(html);
+	const shared = typeof html !== 'string';
+	let document = shared ? html : parseHTML(html).document;
 	let contentUrl = finalUrl;
 	const canonical = document.querySelector('link[rel="canonical"]')?.getAttribute('href');
 	if (canonical) {
@@ -28,15 +49,34 @@ export function inspectHtml(html, finalUrl) {
 			if (url.origin === actual.origin && url.pathname === actual.pathname) contentUrl = url.href;
 		} catch { /* Ignore malformed publisher metadata. */ }
 	}
-	for (const element of document.querySelectorAll('script, style, noscript, template, [hidden], [aria-hidden="true"]')) element.remove();
-	const title = document.title;
-	const unrenderedEquations = /(^|\.)frontiersin\.org$/.test(new URL(finalUrl).hostname) &&
-		[...document.querySelectorAll('a.ArticleReference[href^="#e"]')].some(link => {
+	// Linkedom can insert missing head/body elements on access. For fragments
+	// and hidden page containers use the original inspection on a private copy.
+	const head = document.documentElement?.firstElementChild;
+	const body = head?.nextElementSibling;
+	const reuse = shared && head?.tagName === 'HEAD' && body?.tagName === 'BODY' &&
+		!head.closest(ignored) && !body.closest(ignored);
+	let title, text;
+	if (reuse) {
+		const hidden = new Set(document.querySelectorAll(ignored));
+		title = [...head.getElementsByTagName('title')].find(tag => !tag.closest(ignored))?.textContent ?? '';
+		text = pageText(body, hidden);
+	} else {
+		if (shared) document = document.cloneNode(true);
+		for (const element of document.querySelectorAll(ignored)) element.remove();
+		title = document.title;
+		text = document.body?.textContent ?? '';
+	}
+	let unrenderedEquations = false;
+	if (/(^|\.)frontiersin\.org$/.test(new URL(finalUrl).hostname)) {
+		const visible = node => !reuse || !node.closest(ignored);
+		const targets = new Set([...document.querySelectorAll('[id^="e"]')].filter(visible).map(node => node.id));
+		unrenderedEquations = [...document.querySelectorAll('a.ArticleReference[href^="#e"]')].some(link => {
 			const id = link.getAttribute('href').slice(1);
-			return /^e\d+$/.test(id) && !document.getElementById(id);
+			return /^e\d+$/.test(id) && visible(link) && !targets.has(id);
 		});
+	}
 	return { contentUrl, title, unrenderedEquations,
-		preview: previewPattern.test((document.body?.textContent ?? '').replace(/\s+/g, ' ')),
+		preview: previewPattern.test(text.replace(/\s+/g, ' ')),
 		challenge: /^(?:just a moment|access denied|attention required|client challenge|verify (?:you are|you're) human|security (?:check|verification))/i.test(title.trim()) };
 }
 

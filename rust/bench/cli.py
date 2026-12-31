@@ -59,13 +59,15 @@ def main():
         require(re.fullmatch(r'10\.[0-9]{4,9}/[^\s]+', doi) and re.fullmatch(r'[a-z0-9-]+', case['id']), 'Invalid fixture')
         samples.append((case, capture, doi, ['/' + digest(r['url'].encode()) for r in paper]))
     output.mkdir(parents=True, exist_ok=False)
-    engines = ['typescript', 'rust']
+    engines = ['typescript', 'typescript-reuse', 'rust'] if args.conversion else ['typescript', 'rust']
     actions = ['convert', 'save'] if args.conversion else ['save', 'check', 'resolve']
     records, expected, requests = [], {}, []
     with fixture_server(bodies, requests) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         for i in range(args.rounds):
-            for engine in engines:
+            # Rotate the first converter to spread cold-start costs across all three modes.
+            offset = i % len(engines)
+            for engine in engines[offset:] + engines[:offset]:
                 rust = engine == 'rust'
                 env = dict(os.environ, PAPER_CLIPPER_IMAGE_ENGINE='rust' if args.conversion else engine,
                            PAPER_CLIPPER_IMAGE_CACHE='off',
@@ -100,8 +102,12 @@ def main():
                             else:
                                 require(paper.read_bytes() == raw, 'Unrequested template change')
                                 value = digest(raw)
-                            value = (value, digest(raw), attempt['quality'])
-                            details.append(dict(id=case['id'], ms=ms, peakBytes=rss, converter=stats))
+                            normalized = value[0] if action == 'save' else value
+                            raw_hash = digest(raw)
+                            value = (value, raw_hash, attempt['quality'])
+                            details.append(dict(id=case['id'], ms=ms, peakBytes=rss, converter=stats,
+                                                extractedSha256=raw_hash, markdownSha256=digest(paper.read_bytes()),
+                                                normalizedSha256=normalized))
                         elif action == 'check':
                             cmd = [CLI, 'check'] if rust else ['node', 'scripts/check-paper.mjs']
                             result, ms, rss = measure([*cmd, baseline / case['paths']['extension'], '--json'])
@@ -125,7 +131,6 @@ def main():
                     records.append(dict(engine=engine, action=action, round=i+1, ms=elapsed, peakBytes=peak,
                                         requests=len(requests), **({'cases': details} if args.conversion else {})))
                     print(i + 1, engine, action, round(elapsed, 1), round(peak/2**20, 1), flush=True)
-            engines.reverse()
         server.shutdown()
     summary = {}
     for name in engines:

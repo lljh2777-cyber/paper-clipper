@@ -18,6 +18,10 @@ export function proseRenderer(wasm, reference) {
 		// Re-read the buffer after Rust allocations, which may grow Wasm memory.
 		const output = new Uint8Array(memory.buffer, paper_output(), size);
 		const [reduced, parts, blocks, bytes] = JSON.parse(decoder.decode(output));
+		// With one bare marker there is no remaining HTML for Turndown.
+		if (parts.length === 1 && reduced === '<p>PCPROSEBLOCK0END</p>') {
+			return { markdown: parts[0], blocks, bytes };
+		}
 		const rendered = reference(reduced, url);
 		let seen = 0;
 		const markdown = rendered.replace(/PCPROSEBLOCK(\d+)END/g, (token, id) =>

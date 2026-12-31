@@ -56,6 +56,35 @@ test('offline doctor probes the runtime, Wasm and both CLIs without a paper', as
 	assert.equal((await call(['doctor'], { node: join(tmp, 'absent-node'), code: 1 })).status, 'error');
 });
 
+test('TypeScript reuse renders both templates without Wasm and requires its own worker', async () => {
+	const converter = 'typescript-reuse';
+	const settings = { converter, fault: 'missing' };
+	const info = await call(['doctor'], settings);
+	assert.deepEqual(info.renderer, { protocol: 1, engine: converter });
+	const flags = ['--template', template];
+	const reference = await save('original', { converter: 'typescript' }, flags);
+	const reused = await save('reused', settings, flags);
+	assert.equal(reused.conversion.converter.engine, converter);
+	assert.equal(reused.conversion.converter.blocks, 0);
+	assert.equal(reused.conversion.converter.bytes, 0);
+	assert.ok(reused.conversion.converter.readerBytes > 0);
+	assert.deepEqual(await readFile(reused.output), await readFile(reference.output));
+	assert.deepEqual(reused.conversion.quality, reference.conversion.quality);
+	const missing = await save('missing-worker', { converter, fault: 'no-worker', code: 1 });
+	assert.equal(missing.saved, false);
+});
+
+test('a changed output body is checked independently of the accepted extraction', async () => {
+	const flags = ['--template', template];
+	const fault = 'damaged-output';
+	const strict = await save('damaged', { fault, converter: 'rust', code: 2 }, flags);
+	assert.equal(strict.saved, false);
+	assert.ok(strict.conversion.quality.reasons.includes('output-too-short'));
+	const recovered = await save('rechecked', { fault }, flags);
+	assert.equal(recovered.conversion.converter.fallback, 'quality-mismatch');
+	assert.equal(recovered.status, 'saved');
+});
+
 test('auto recovers once from broken workers on the retained HTML', async t => {
 	const baseline = await save('reference', { converter: 'typescript', fault: 'start' });
 	assert.equal(baseline.status, 'saved');
@@ -66,6 +95,7 @@ test('auto recovers once from broken workers on the retained HTML', async t => {
 		throw: 'worker-error', memory: 'worker-memory', exit: 'worker-exit', 'late-error': 'worker-exit',
 		old: 'invalid-response', silent: 'invalid-response', partial: 'invalid-response', double: 'invalid-response',
 		'null-error': 'worker-error', sparse: 'invalid-response', 'bad-stats': 'invalid-response',
+		'wrong-engine': 'invalid-response',
 		oversized: 'invalid-response', truncated: 'quality-mismatch', hang: 'worker-timeout',
 	};
 	for (const [fault, fallback] of Object.entries(cases)) {

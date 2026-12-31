@@ -72,7 +72,8 @@ node scripts/build-cli.mjs
 ```
 
 Run the CLI build again when changing the shared TypeScript conversion code.
-The worker lives at `rust/target/paper-worker.cjs` and loads
+The worker at `rust/target/paper-worker.cjs` includes the DOM parser and
+Defuddle. Only the hybrid path loads
 `rust/target/wasm32-unknown-unknown/release/paper_markdown.wasm`.
 The browser extension uses its existing converter without loading this module.
 
@@ -80,13 +81,17 @@ The browser extension uses its existing converter without loading this module.
 | --- | --- |
 | `auto` | Default for Rust save and browser commands. Try the local worker, then use TypeScript on the same snapshot if conversion fails. |
 | `typescript` | Default for the Node commands. Run the existing CLI converter per template. |
+| `typescript-reuse` | Require the bundled worker for built-in templates. Reuse the TypeScript extraction and Markdown without loading Wasm. |
 | `rust` | Require the worker and a compatible Wasm module for built-in templates. Worker errors fail the conversion. |
 
 The image engine has a separate setting. Custom template files and template
-directories retain the original converter. The built-in templates share a
-single Defuddle extraction, a single Markdown rendering and the read-only
-source document for content checks. The minimal note and final note each
-pass their own quality gate before images or Vault writes.
+directories retain the original converter. In either worker mode, the parent
+uses one read-only source DOM for page inspection and content checks. The
+isolated worker parses the prepared snapshot once and shares one Defuddle
+extraction and Markdown rendering across the built-in templates. The two
+notes have separate front matter. Identical bodies share the same quality
+result. A different output body must pass the checks independently before
+any images or Vault entries are written.
 
 The module parses the extracted HTML fragment with html5gum. It renders
 supported paragraphs, headings and simple inline markup, then passes the
@@ -103,7 +108,8 @@ blocks handled by Rust, their input bytes and the full extracted fragment size.
 Run `paper-clipper doctor` from the release directory, or use the full binary
 path. It reports the CLI version, platform, Node version, engine choices,
 both CLI help probes and the result of rendering a small paragraph with a
-superscript. Protocol and Wasm version 1 must agree. The command uses no
+superscript. The hybrid probe requires protocol and Wasm version 1. The
+`typescript-reuse` probe checks the worker without Wasm. The command uses no
 article, network connection, Vault or browser. Exit 2 means a selected
 component needs attention. If Node or the bridge cannot start, it exits 1.
 Rebuild the worker and module together after changes to their interface.
@@ -246,14 +252,20 @@ python3 rust/bench/cli.py output/publisher-corpus output/paper-parity/run-EXAMPL
 ```
 
 The `--conversion` benchmark keeps the same native CLI and image worker for
-both runs and selects the TypeScript or WebAssembly conversion path. It times
+all three modes. It rotates the order of `typescript`, `typescript-reuse`
+and `rust` each round. The first comparison measures the combined effect of
+worker startup, parser reuse and shared checks. The last two modes use the
+same worker and differ only in how they render Markdown. The benchmark times
 a single-template conversion with remote links and a two-template save with
 local images using the browser template. The latter includes replayed image
 transfers. Both start from retained HTML and include process startup, checks
 and disk writes. Neither measures browser navigation or live publisher latency.
 It verifies the exact intermediate Markdown and quality reports as well as the
 final normalized note and image hashes. Each round records per-paper timings,
-peak memory and prose coverage in `results.json`.
+Markdown hashes, peak memory and prose coverage in `results.json`. The summary
+reports the median time for the entire batch and highest sampled process-tree
+RSS across papers and rounds. Sampling at about 5 ms can miss short peaks
+and count shared pages more than once.
 
 The parity test compares both capture commands, check reports and missing-file
 repairs against Chrome, Node and Skill saves. The benchmark requires `psutil`.

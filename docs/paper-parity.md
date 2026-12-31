@@ -46,9 +46,12 @@ in place, choose one offline test from the repository root.
 | `npm run test:rust-corpus` | Local snapshots under `output/publisher-corpus` |
 
 Each command creates a TypeScript, Skill and Chrome reference run first,
-then requires the Rust converter for both `save` and `browser`. The second
-run checks intermediate Markdown bytes, quality reports, normalized saved
-notes, exact image requests and hashes, inventories and repairs on copies.
+then requires both the TypeScript reuse worker and the Rust/Wasm worker for
+`save` and `browser`. The second run checks intermediate Markdown bytes,
+quality reports, normalized saved notes, exact image requests and hashes,
+inventories and repairs on copies. Each report identifies the converter
+used for each route. The [three-way benchmark](../rust/README.md#offline-transport-tests-and-measurements)
+uses the same retained corpus for timing and memory comparisons.
 Both output directories are printed. A failed comparison exits nonzero.
 The browser input and image server use loopback. No paper leaves the machine.
 

@@ -58,7 +58,16 @@ await esbuild.build({ ...options, entryPoints: [path.join(root, 'src/cli.ts')], 
 // The independent Node export does not include the optional Rust worker.
 const worker = path.join(root, 'rust/worker.mjs');
 if (existsSync(worker)) {
-	await esbuild.build({ ...options, entryPoints: [worker], outfile: path.join(root, 'rust/target/paper-worker.cjs') });
+	// Bundle the DOM parser once per worker instead of loading its module tree
+	// on every article. Initialize it before Defuddle reads window.DOMParser.
+	await esbuild.build({
+		...options,
+		alias: { ...options.alias, defuddle: options.alias['defuddle/full'] },
+		banner: {},
+		external: ['canvas'],
+		stdin: { contents: polyfillBanner + '\nrequire("./rust/worker.mjs");', resolveDir: root },
+		outfile: path.join(root, 'rust/target/paper-worker.cjs'),
+	});
 }
 
 console.log('CLI built successfully → dist/cli.cjs');

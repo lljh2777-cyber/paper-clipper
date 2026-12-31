@@ -95,8 +95,10 @@ configured Node runtime for article conversion and the extension queue.
 When the [Rust Markdown module](../rust/README.md#html-and-markdown-conversion)
 and its worker are built, the Rust commands reuse the extracted article for
 the two built-in templates. Set `PAPER_CLIPPER_CONVERTER=typescript` to select
-the original converter independently of the image engine. Direct Node calls
-use the TypeScript converter by default.
+the original converter independently of the image engine. With the CLI worker
+built, `PAPER_CLIPPER_CONVERTER=typescript-reuse` shares the extraction and
+Markdown between built-in templates without requiring a Wasm file. Direct
+Node calls use the original TypeScript converter by default.
 
 Use [`paper-clipper doctor`](../rust/README.md#offline-diagnosis-and-recovery)
 to check the local converter without fetching a paper. In automatic mode the

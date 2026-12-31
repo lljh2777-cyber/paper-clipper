@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import { parseHTML } from 'linkedom';
+import { bodyOnly } from '../src/utils/markdown-images.mjs';
 import { normalizePublisherMarkup } from '../src/utils/publisher-rules.mjs';
 export { plosReferenceTargets } from '../src/utils/plos-citations.mjs';
 import { browserFlags, fetchPage, resolveBrowserOptions } from './fetch-page.mjs';
@@ -228,9 +229,9 @@ export async function clipPaper(options) {
 			attempt.capture = captured.report;
 			attempt.html = path.join(directory, `${mode}.html`);
 			await writeFile(attempt.html, captured.html, 'utf8');
-			const page = inspectHtml(captured.html, attempt.url);
-			attempt.contentUrl = page.contentUrl;
 			const { document } = parseHTML(captured.html);
+			const page = inspectHtml(converter === 'typescript' ? captured.html : document, attempt.url);
+			attempt.contentUrl = page.contentUrl;
 			const prepared = normalizePublisherMarkup(document, attempt.contentUrl);
 			let conversionHtml = attempt.html;
 			if (prepared.document !== document) {
@@ -251,7 +252,12 @@ export async function clipPaper(options) {
 				const quality = assessPaper(snapshot, extracted, attempt.contentUrl, options, page);
 				if (!quality.passed) return { extracted, quality };
 				const markdown = templates.length === 1 ? extracted : results ? results[1] : await render(options.template);
-				const output = templates.length === 1 ? quality : assessPaper(snapshot, markdown, attempt.contentUrl, options, page);
+				// Quality checks consume only the body. Compare the actual outputs, even
+				// for built-ins, so a changed or damaged second template is still checked.
+				const sameBody = results && !extracted.includes('\r') && !markdown.includes('\r') &&
+					bodyOnly(extracted) === bodyOnly(markdown);
+				const output = templates.length === 1 || sameBody ? quality :
+					assessPaper(snapshot, markdown, attempt.contentUrl, options, page);
 				return { extracted, markdown, quality: withOutputQuality(quality, output) };
 			};
 			let evaluation = await evaluate(batch);

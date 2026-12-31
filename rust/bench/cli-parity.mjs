@@ -19,10 +19,11 @@ const cli = exe('paper-clipper');
 const preload = '--import=' + new URL('./offline.mjs', import.meta.url).href;
 const data = async path => JSON.parse(await readFile(path, 'utf8'));
 
-async function run(bin, args, port, sample) {
+async function run(bin, args, port, sample, converter) {
 	const env = { ...process.env, PAPER_CLIPPER_IMAGE_CACHE: 'off', PAPER_CLIPPER_IMAGE_ENGINE: 'rust',
 		PAPER_CLIPPER_NODE: process.execPath, PAPER_TEST_PORT: String(port),
 		NODE_OPTIONS: [process.env.NODE_OPTIONS, preload].filter(Boolean).join(' ') };
+	if (converter) env.PAPER_CLIPPER_CONVERTER = converter;
 	const child = spawn(bin, args, { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
 	const bytes = [];
 	child.stdout.on('data', part => bytes.push(part));
@@ -77,25 +78,31 @@ async function verify(sample, baseline, original, dest) {
 		const expected = await readFile(reference.markdown);
 		const conversion = {};
 		const paths = {};
-		for (const mode of ['save', 'browser']) {
-			const dir = join(dest, mode);
-			const args = mode === 'browser' ? ['--wait-ms', '20000'] :
-				['--html', capture, '--template', join(root, 'scripts/in-app-paper.json'), '--download-assets'];
-			const result = await run(cli, [mode, sample.doi, '-o', dir, ...args, ...flags], port,
-				mode === 'browser' ? sample : undefined);
-			assert.equal(result.status, 'saved', result.error ?? result.status);
-			assert.equal(result.conversion.quality.paperIdentity.status, 'passed');
-			const attempt = (await data(result.output + '.report.json')).attempts.at(-1);
-			assert.ok((await readFile(attempt.markdown)).equals(expected), mode + ' extracted Markdown differs');
-			assert.deepEqual(attempt.quality, reference.quality, mode + ' quality checks differ');
-			if (process.env.PAPER_CLIPPER_CONVERTER === 'rust') assert.equal(attempt.converter?.engine, 'rust');
-			conversion[mode] = attempt.converter ?? { engine: 'typescript' };
-			assert.deepEqual(await data(result.reportPath), result);
-			assert.deepEqual(calls.splice(0).sort(), [...routes.keys()].sort(), 'Unknown or repeated download');
-			const saved = await inspectSave(dirname(result.output), { markers: sample.markers });
-			compareSaves(baseline, JSON.parse(JSON.stringify(saved)), mode);
-			await compareCheck(dirname(result.output), port);
-			paths[mode] = result.output;
+		const engines = process.env.PAPER_CLIPPER_CONVERTER === 'rust' ? ['rust', 'typescript-reuse'] :
+			[process.env.PAPER_CLIPPER_CONVERTER];
+		for (const converter of engines) {
+			for (const mode of ['save', 'browser']) {
+				const label = converter === 'typescript-reuse' ? 'reuse-' + mode : mode;
+				const dir = join(dest, label);
+				const args = mode === 'browser' ? ['--wait-ms', '20000'] :
+					['--html', capture, '--template', join(root, 'scripts/in-app-paper.json'), '--download-assets'];
+				const result = await run(cli, [mode, sample.doi, '-o', dir, ...args, ...flags], port,
+					mode === 'browser' ? sample : undefined, converter);
+				assert.equal(result.status, 'saved', result.error ?? result.status);
+				assert.equal(result.conversion.quality.paperIdentity.status, 'passed');
+				const attempt = (await data(result.output + '.report.json')).attempts.at(-1);
+				assert.ok((await readFile(attempt.markdown)).equals(expected), label + ' extracted Markdown differs');
+				assert.deepEqual(attempt.quality, reference.quality, label + ' quality checks differ');
+				if (['rust', 'typescript-reuse'].includes(converter)) assert.equal(attempt.converter?.engine, converter);
+				if (converter === 'typescript-reuse') assert.equal(attempt.converter.bytes, 0);
+				conversion[label] = attempt.converter ?? { engine: 'typescript' };
+				assert.deepEqual(await data(result.reportPath), result);
+				assert.deepEqual(calls.splice(0).sort(), [...routes.keys()].sort(), 'Unknown or repeated download');
+				const saved = await inspectSave(dirname(result.output), { markers: sample.markers });
+				compareSaves(baseline, JSON.parse(JSON.stringify(saved)), label);
+				await compareCheck(dirname(result.output), port);
+				paths[label] = result.output;
+			}
 		}
 		const { restored, unavailable, requests } = baseline.repair ?? { restored: [], unavailable: [], requests: 0 };
 		const missing = [...restored, ...unavailable].sort();

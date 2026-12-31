@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import { parseHTML } from 'linkedom';
+import { inspectHtml } from '../../scripts/paper-validation.mjs';
 import { proseRenderer } from '../markdown.mjs';
 
 globalThis.window = globalThis;
@@ -13,6 +14,28 @@ const { createMarkdownContent } = require('../../node_modules/defuddle/dist/inde
 const wasm = readFileSync(new URL('../target/wasm32-unknown-unknown/release/paper_markdown.wasm', import.meta.url));
 const render = proseRenderer(wasm, createMarkdownContent);
 const url = 'https://example.org/article';
+
+test('read-only page inspection agrees with a fresh parse and preserves the shared DOM', () => {
+	const source = 'https://www.frontiersin.org/article';
+	const head = '<html><head><title hidden>Access denied</title><title>Title</title>' +
+		'<link rel="canonical" href="/article?full"></head><body>';
+	const link = '<a class="ArticleReference" href="#e1">1</a>';
+	for (const html of [
+		head + '<p>Sign <span hidden>skip</span>in to access the full text</p>',
+		head + '<template>Purchase access to this article</template><style>Purchase access to this article</style>',
+		head + '<div aria-hidden="true">Purchase access to this article' + link + '</div>',
+		head + link + '<div hidden><div id="e1"></div></div>',
+		head + link + '<div hidden id="e1"></div><span id="e1"></span>',
+		head + '<script>Purchase access to this article</script><noscript>' + link + '</noscript>',
+		'<html><body><article>Fragment</article></body></html>',
+		'<html><head><title>Just a moment</title></head><body hidden>Article</body></html>',
+	]) {
+		const { document } = parseHTML(html);
+		const before = document.toString();
+		assert.deepEqual(inspectHtml(document, source), inspectHtml(html, source));
+		assert.equal(document.toString(), before);
+	}
+});
 
 test('a valid but unrelated Wasm module cannot pose as the prose renderer', () => {
 	const emptyModule = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0);
@@ -29,6 +52,15 @@ test('Rust renders adjacent headings, paragraphs, text styles, links and supersc
 	const html = '<article><H2>方法</H2> <p>α &amp; β [1] 10<sup>2</sup></p> <p>CO<sub>2</sub> and ' +
 		'<strong>bold</strong> or <em>italic</em>. <a href="https://example.org/a(b)">A link</a></p></article>';
 	assert.equal(compare(html), 3);
+});
+
+test('a single bare prose run needs no second HTML renderer', () => {
+	const fast = proseRenderer(wasm, () => assert.fail('unexpected second render'));
+	const html = '<h2>结果</h2><p>α  β <em>text</em> 10<sup>−2</sup> [1]</p>';
+	const result = fast(html, url);
+	assert.equal(result.markdown, createMarkdownContent(html, url));
+	assert.equal(result.bytes, Buffer.byteLength(html));
+	assert.equal(result.blocks, 2);
 });
 
 test('mixed content preserves references, tables, figures and math', () => {

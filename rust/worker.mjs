@@ -2,27 +2,29 @@
 // regular CLI. A worker keeps expensive extraction under the capture timeout.
 import { readFileSync } from 'node:fs';
 import { parentPort, workerData } from 'node:worker_threads';
-import { parseHTML } from 'linkedom';
 import { createMarkdownContent } from 'defuddle/full';
 import { prepareClip } from '../src/api';
 import { proseRenderer } from './markdown.mjs';
 
-async function convert({ htmlPath, url, templates, wasm, maxBytes }) {
-	const render = proseRenderer(readFileSync(wasm), createMarkdownContent);
+async function convert({ htmlPath, url, templates, engine, wasm, maxBytes }) {
+	const reuse = engine === 'typescript-reuse';
+	const render = reuse
+		? (html, source) => ({ markdown: createMarkdownContent(html, source), blocks: 0, bytes: 0 })
+		: proseRenderer(readFileSync(wasm), createMarkdownContent);
 	if (workerData.probe) {
 		const result = render('<p>Paper <sup>2</sup></p>', 'https://example.org/');
-		if (result.blocks !== 1 || result.markdown !== 'Paper <sup>2</sup>') throw new Error('Renderer probe failed.');
-		parentPort.postMessage({ protocol: 1, wasmVersion: 1 });
+		if (result.blocks !== (reuse ? 0 : 1) || result.markdown !== 'Paper <sup>2</sup>') throw new Error('Renderer probe failed.');
+		parentPort.postMessage(reuse ? { protocol: 1, engine } : { protocol: 1, wasmVersion: 1 });
 		return;
 	}
 	const html = readFileSync(htmlPath, 'utf8');
 	if (Buffer.byteLength(html) > maxBytes) throw new Error('HTML exceeds the converter limit.');
 	let stats;
 	const compile = prepareClip({
-		html, url, documentParser: { parseFromString: source => parseHTML(source).document },
+		html, url, documentParser: new DOMParser(),
 	}, (content, source) => {
 		const { markdown, blocks, bytes } = render(content, source);
-		stats = { engine: 'rust', blocks, bytes, readerBytes: Buffer.byteLength(content) };
+		stats = { engine, blocks, bytes, readerBytes: Buffer.byteLength(content) };
 		return markdown;
 	});
 	const results = [];

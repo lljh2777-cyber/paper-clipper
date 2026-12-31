@@ -22,13 +22,13 @@ async function doctor() {
 			return (stdout + stderr).includes(match);
 		} catch { return false; }
 	};
-	const [typescript, images, renderer] = await Promise.all([
-		help(process.execPath, [cli], 'obsidian-clipper'), help(binary, [], 'paper-archive images'), probeConverter(),
-	]);
 	const converter = process.env.PAPER_CLIPPER_CONVERTER;
+	const [typescript, images, renderer] = await Promise.all([
+		help(process.execPath, [cli], 'obsidian-clipper'), help(binary, [], 'paper-archive images'), probeConverter(converter),
+	]);
 	const imageEngine = process.env.PAPER_CLIPPER_IMAGE_ENGINE;
 	const supported = value => ['auto', 'rust', 'typescript'].includes(value);
-	const ok = typescript && supported(converter) && supported(imageEngine) &&
+	const ok = typescript && (supported(converter) || converter === 'typescript-reuse') && supported(imageEngine) &&
 		(converter === 'typescript' || !renderer.reason) && (imageEngine === 'typescript' || images);
 	return { schemaVersion: 1, status: ok ? 'ok' : 'attention', exitCode: ok ? 0 : 2,
 		node: process.version, converter, imageEngine, typescript, images, renderer };

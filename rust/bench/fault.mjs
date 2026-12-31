@@ -20,6 +20,7 @@ if (!isMainThread && workerData?.fault) {
 		case 'silent': break;
 		case 'partial': parentPort.postMessage({ ...message, results: [null] }); break;
 		case 'sparse': parentPort.postMessage({ ...message, results: new Array(1) }); break;
+		case 'wrong-engine': parentPort.postMessage({ ...message, stats: { ...stats, engine: 'typescript-reuse', blocks: 0, bytes: 0 } }); break;
 		case 'bad-stats': parentPort.postMessage({ ...message, stats: { ...stats, bytes: Infinity } }); break;
 		case 'oversized': parentPort.postMessage({ ...message, results: ['x'.repeat(workerData.maxBytes + 1)] }); break;
 		case 'old': parentPort.postMessage({ ...message, protocol: 0 }); break;
@@ -39,7 +40,16 @@ if (!isMainThread && workerData?.fault) {
 	const Worker = threads.Worker;
 	threads.Worker = class extends Worker {
 		constructor(file, options) {
+			if (fault === 'missing' && options?.workerData?.engine === 'typescript-reuse' && !options.workerData.wasm) {
+				super(file, options);
+				return;
+			}
 			if (!options?.workerData?.wasm) throw new Error('Unexpected worker');
+			if (fault === 'damaged-output') {
+				super(file, options);
+				this.once('message', message => { message.results[1] = 'Truncated second template'; });
+				return;
+			}
 			if (fault === 'start' || fault === 'both') throw new Error('Cannot start worker');
 			if (fault === 'wasm') {
 				super(file, { ...options, workerData: { ...options.workerData, wasm: fileURLToPath(import.meta.url) } });
