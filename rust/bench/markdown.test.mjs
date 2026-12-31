@@ -14,6 +14,11 @@ const wasm = readFileSync(new URL('../target/wasm32-unknown-unknown/release/pape
 const render = proseRenderer(wasm, createMarkdownContent);
 const url = 'https://example.org/article';
 
+test('a valid but unrelated Wasm module cannot pose as the prose renderer', () => {
+	const emptyModule = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0);
+	assert.throws(() => proseRenderer(emptyModule, createMarkdownContent), /Incompatible/);
+});
+
 function compare(html) {
 	const { markdown, blocks } = render(html, url);
 	assert.equal(markdown, createMarkdownContent(html, url), html.slice(0, 180));

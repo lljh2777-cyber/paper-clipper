@@ -98,6 +98,13 @@ the two built-in templates. Set `PAPER_CLIPPER_CONVERTER=typescript` to select
 the original converter independently of the image engine. Direct Node calls
 use the TypeScript converter by default.
 
+Use [`paper-clipper doctor`](../rust/README.md#offline-diagnosis-and-recovery)
+to check the local converter without fetching a paper. In automatic mode the
+CLI may convert an already captured page with TypeScript after a worker error.
+Report `conversion.converter.fallback` or `conversion.assets.fallback` when
+present. Do not start another save because a fallback was recorded. The
+normal status, identity checks and archive rules still apply.
+
 Run these commands from the repository root.
 Build the existing converter once after converter source changes:
 

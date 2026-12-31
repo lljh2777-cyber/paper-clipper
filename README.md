@@ -20,7 +20,8 @@ saves articles through the shared Node converter, checks saved papers offline
 and restores eligible missing images. Its [WebAssembly renderer](rust/README.md#html-and-markdown-conversion)
 can process prose and reuse one extraction for both built-in templates. A separate archive tool copies Chrome
 paper folders and creates ZIP files. Existing Node commands and the Chrome
-extension work without Rust.
+extension work without Rust. Run [`paper-clipper doctor`](rust/README.md#offline-diagnosis-and-recovery)
+to test a local build without visiting a publisher.
 
 **Save Markdown + images to a local folder** writes the paper as a `.md` file,
 saves its images alongside it, and includes the archive reports. The other formats are a ZIP containing the same

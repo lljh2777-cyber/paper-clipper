@@ -12,6 +12,7 @@ const HELP: &str = "paper-clipper — Paper Clipper CLI
   paper-clipper browser <title | DOI | URL> [--no-assets] [--wait-ms n]
   paper-clipper check <paper.md | directory> [--json]
   paper-clipper repair <paper.md | directory> [--json]
+  paper-clipper doctor    (offline runtime and converter checks)
 
 Use save --help or browser --help for capture and archive options.
 Results are JSON. Exit codes: 0 success, 1 failed, 2 attention, 3 selection or existing output.
@@ -81,6 +82,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         "save" | "browser" => save::run(cmd, &args[1..]),
+        "doctor" if args.len() == 1 => save::doctor(),
         "check" | "repair" if matches!(&args[1..], [s] if s=="--help" || s=="-h") => {
             println!("{HELP}");
             return ExitCode::SUCCESS;

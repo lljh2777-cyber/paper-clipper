@@ -59,11 +59,19 @@ jobs:
       - name: Build the shared Markdown converter
         working-directory: .
         run: node scripts/build-cli.mjs
+      - name: Verify installed runtimes and exercise automatic recovery
+        working-directory: .
+        run: node --test rust/bench/recovery.test.mjs
       - name: Compare Markdown and verify the paper CLI and both image engines on loopback
         working-directory: .
         env:
           PAPER_CLIPPER_CONVERTER: rust
         run: node --test rust/bench/transfers.test.mjs rust/bench/cli.test.mjs rust/bench/markdown.test.mjs
+      - name: Compare all synthetic papers across Chrome, TypeScript, Skill and Rust
+        working-directory: .
+        run: |
+          npm run build:chrome:dev
+          npm run test:rust-parity
 
   browser-queue:
     name: Browser queue / Chromium / synthetic

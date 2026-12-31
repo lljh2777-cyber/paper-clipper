@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
-import { constants, existsSync } from 'node:fs';
-import { Worker } from 'node:worker_threads';
+import { constants } from 'node:fs';
+import { converterMode, convertBuiltins } from './paper-converter.mjs';
 import { access, copyFile, mkdir, mkdtemp, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -21,8 +21,6 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const cliPath = path.join(root, 'dist/cli.cjs');
 const defaultTemplate = path.join(root, 'src/utils/fixtures/templates/minimal.json');
 const browserTemplate = path.join(root, 'scripts/in-app-paper.json');
-const rustWorker = path.join(root, 'rust/target/paper-worker.cjs');
-const wasm = path.join(root, 'rust/target/wasm32-unknown-unknown/release/paper_markdown.wasm');
 const exec = promisify(execFile);
 const maxHtmlBytes = 30 * 1024 * 1024;
 
@@ -143,41 +141,6 @@ async function convert(htmlPath, url, template, timeout) {
 	}
 }
 
-function useRustConverter(template) {
-	const engine = process.env.PAPER_CLIPPER_CONVERTER ?? 'typescript';
-	if (engine === 'typescript') return false;
-	if (engine !== 'auto' && engine !== 'rust') throw new Error('Unknown PAPER_CLIPPER_CONVERTER.');
-	// Preserve custom template matching, filters and separate execution.
-	if (template !== defaultTemplate && template !== browserTemplate) return false;
-	if (existsSync(rustWorker) && existsSync(wasm)) return true;
-	if (engine === 'rust') throw new Error('Build the Rust WebAssembly module and CLI worker first.');
-	return false;
-}
-
-function convertOnce(htmlPath, url, template, timeout) {
-	const templates = template === defaultTemplate ? [defaultTemplate] : [defaultTemplate, template];
-	return new Promise((resolve, reject) => {
-		const worker = new Worker(rustWorker, {
-			workerData: { htmlPath, url, templates, wasm, maxBytes: maxHtmlBytes },
-			stdout: true,
-		});
-		// The CLI's stdout belongs to its JSON caller.
-		worker.stdout.resume();
-		const timer = setTimeout(() => {
-			reject(new Error('Clipper conversion timed out.'));
-			void worker.terminate();
-		}, timeout);
-		let result;
-		worker.once('message', message => { result = message; });
-		worker.once('error', reject);
-		worker.once('exit', code => {
-			clearTimeout(timer);
-			if (code || result?.results?.length !== templates.length) reject(new Error('Clipper conversion failed.'));
-			else resolve(result);
-		});
-	});
-}
-
 function missingFile(error) {
 	if (error.code === 'ENOENT') return null;
 	throw error;
@@ -226,7 +189,7 @@ async function publishRun(report, overwrite, runReport) {
 }
 
 export async function clipPaper(options) {
-	const rust = useRustConverter(options.template);
+	const converter = converterMode(options.template === defaultTemplate || options.template === browserTemplate);
 	await access(cliPath).catch(() => { throw new Error('Build the Clipper CLI first: npm run build:cli'); });
 	const templateInfo = await stat(options.template);
 	if (!templateInfo.isDirectory()) JSON.parse(await readFile(options.template, 'utf8'));
@@ -276,31 +239,39 @@ export async function clipPaper(options) {
 				await writeFile(attempt.preparedHtml, prepared.document.toString(), 'utf8');
 				conversionHtml = attempt.preparedHtml;
 			}
-			const batch = rust ? await convertOnce(conversionHtml, attempt.contentUrl, options.template, options.timeout) : null;
-			if (batch) attempt.converter = batch.stats;
-			const extracted = batch ? batch.results[0] : await convert(conversionHtml, attempt.contentUrl, defaultTemplate, options.timeout);
-			attempt.markdown = path.join(directory, `${mode}.md`);
-			await writeFile(attempt.markdown, extracted, 'utf8');
 			page.preview ||= captured.report.status === 'subscription-preview';
 			attempt.title = page.title;
-			const snapshot = batch ? document : captured.html;
-			attempt.quality = assessPaper(snapshot, extracted, attempt.contentUrl, options, page);
+			const templates = options.template === defaultTemplate ? [defaultTemplate] : [defaultTemplate, options.template];
+			const batch = await convertBuiltins({ htmlPath: conversionHtml, url: attempt.contentUrl, templates,
+				maxBytes: maxHtmlBytes }, options.timeout, converter, attempt);
+			const evaluate = async results => {
+				const snapshot = results ? document : captured.html;
+				const render = template => convert(conversionHtml, attempt.contentUrl, template, options.timeout);
+				const extracted = results ? results[0] : await render(defaultTemplate);
+				const quality = assessPaper(snapshot, extracted, attempt.contentUrl, options, page);
+				if (!quality.passed) return { extracted, quality };
+				const markdown = templates.length === 1 ? extracted : results ? results[1] : await render(options.template);
+				const output = templates.length === 1 ? quality : assessPaper(snapshot, markdown, attempt.contentUrl, options, page);
+				return { extracted, markdown, quality: withOutputQuality(quality, output) };
+			};
+			let evaluation = await evaluate(batch);
+			// Damaged prose can look like an incomplete page. Check the retained
+			// HTML with the reference converter before trying any other capture.
+			if (batch && converter === 'auto' && !evaluation.quality.passed &&
+				!evaluation.quality.reasons.some(reason => /(?:subscription-preview|access-challenge|paper-identity|unrendered-equations)$/.test(reason))) {
+				attempt.converter = { engine: 'typescript', fallback: 'quality-mismatch' };
+				evaluation = await evaluate(null);
+			}
+			attempt.markdown = path.join(directory, `${mode}.md`);
+			await writeFile(attempt.markdown, evaluation.extracted, 'utf8');
+			attempt.quality = evaluation.quality;
+			let markdown = evaluation.markdown;
 			if (!attempt.quality.passed) {
 				attempt.status = 'incomplete';
-				console.error(`Content check failed: ${attempt.quality.reasons.join(', ')}`);
-				continue;
-			}
-			let markdown = options.template === defaultTemplate ? extracted :
-				batch ? batch.results[1] : await convert(conversionHtml, attempt.contentUrl, options.template, options.timeout);
-			const outputQuality = options.template === defaultTemplate ? attempt.quality
-				: assessPaper(snapshot, markdown, attempt.contentUrl, options, page);
-			attempt.quality = withOutputQuality(attempt.quality, outputQuality);
-			const outputFailures = attempt.quality.reasons;
-			if (outputFailures.length) {
+				console.error('Content check failed: ' + attempt.quality.reasons.join(', '));
+				if (markdown === undefined) continue;
 				attempt.renderedMarkdown = path.join(directory, `${mode}.rendered.md`);
 				await writeFile(attempt.renderedMarkdown, markdown, 'utf8');
-				attempt.status = 'incomplete';
-				console.error(`Content check failed: ${outputFailures.join(', ')} (custom template output).`);
 				break;
 			}
 			let records = [];

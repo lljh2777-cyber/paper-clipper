@@ -27,7 +27,7 @@ const modules = [
 	'import-papers', 'watch-exports', 'browser-queue', 'clip', 'archive-papers', 'paper-assets', 'check-paper', 'paper-captions',
 	'accept-assets', 'accept-papers', 'paper-validation', 'paper-sections',
 ];
-const extras = ['build-cli', 'paper-markdown', 'paper-metadata', 'image-cache', 'rust-images', 'accept-math', 'accept-vault', 'accept-clip-vault'];
+const extras = ['build-cli', 'paper-converter', 'paper-markdown', 'paper-metadata', 'image-cache', 'rust-images', 'accept-math', 'accept-vault', 'accept-clip-vault'];
 const documents = ['browser-fetcher', 'browser-queue', 'in-app-browser', 'clip', 'import-papers', 'watch-exports', 'paper-agent', 'paper-assets', 'paper-clipper', 'vault-archive'];
 export const coreFiles = [
 	'LICENSE', '.gitignore', 'scripts/in-app-paper.json',

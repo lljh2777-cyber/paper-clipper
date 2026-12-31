@@ -173,8 +173,9 @@ export function parseImageQuality(values) {
 }
 
 export async function localizeImages(markdown, options, { download, limits = assetLimits, session = imageSession() } = {}) {
-	return withImageEngine(download, async engine => {
+	return withImageEngine(download, async (engine, fallback) => {
 		const result = await localize(markdown, options, engine ?? fetchImage, limits, session);
+		if (fallback) result.report.fallback = fallback;
 		if (!download || download === fetchImage) result.report.transfer = session.stats;
 		return result;
 	});

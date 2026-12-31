@@ -32,14 +32,22 @@ async function readFrame(stream, maxBytes) {
 }
 
 export async function withImageEngine(download, action) {
-	if (download || process.env.PAPER_CLIPPER_IMAGE_ENGINE !== 'rust') return action(download);
+	const mode = process.env.PAPER_CLIPPER_IMAGE_ENGINE;
+	if (download || (mode !== 'auto' && mode !== 'rust')) return action(download);
 	const cache = imageCachePath();
-	const worker = childProcess.spawn(binary, ['images', cache], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
-	const closed = new Promise(resolve => worker.once('close', resolve));
-	worker.stdin.on('error', () => worker.stdout.destroy());
+	let worker, closed;
 	try {
+		worker = childProcess.spawn(binary, ['images', cache], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+		closed = new Promise(resolve => worker.once('close', resolve));
+		worker.stdin.on('error', () => worker.stdout.destroy());
 		await once(worker, 'spawn');
 	} catch {
+		// Only a failed spawn is known to precede every HTTP request. Never
+		// replay the operation after sending a frame or receiving a rate limit.
+		if (mode === 'auto') {
+			console.error('Rust image worker could not start. Using the TypeScript downloader.');
+			return action(undefined, 'worker-start');
+		}
 		throw new Error('Rust image engine unavailable. Build paper-archive --release or unset PAPER_CLIPPER_IMAGE_ENGINE.');
 	}
 	let failed;

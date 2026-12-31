@@ -40,7 +40,7 @@ impl Worker {
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
         if env::var_os("PAPER_CLIPPER_IMAGE_ENGINE").is_none() {
-            cmd.env("PAPER_CLIPPER_IMAGE_ENGINE", "rust");
+            cmd.env("PAPER_CLIPPER_IMAGE_ENGINE", "auto");
         }
         let mut child = cmd
             .spawn()
@@ -88,6 +88,13 @@ impl Drop for Worker {
         drop(self.child.stdin.take());
         let _ = self.child.wait();
     }
+}
+
+pub fn doctor() -> Result<Value> {
+    let mut result = Worker::start()?.call(json!({"op":"doctor"}))?;
+    result["cliVersion"] = json!(env!("CARGO_PKG_VERSION"));
+    result["platform"] = json!(env::consts::OS);
+    Ok(result)
 }
 
 fn initial(query: &str) -> Value {

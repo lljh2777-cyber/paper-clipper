@@ -33,6 +33,25 @@ They use synthetic paragraphs and locally packaged PNGs. Each declares
 the expected title, authors, publication date, journal, text fragments,
 requested image URLs, filenames and bytes independently of the converter.
 
+## Compare the Rust commands
+
+Build the [native CLI and replay example](../rust/README.md#offline-transport-tests-and-measurements),
+the [Wasm module and worker](../rust/README.md#html-and-markdown-conversion)
+and the development extension (`npm run build:chrome:dev`). With these builds
+in place, choose one offline test from the repository root.
+
+| Command | Input |
+| --- | --- |
+| `npm run test:rust-parity` | 13 synthetic cases, also run on Windows and Linux in CI |
+| `npm run test:rust-corpus` | Local snapshots under `output/publisher-corpus` |
+
+Each command creates a TypeScript, Skill and Chrome reference run first,
+then requires the Rust converter for both `save` and `browser`. The second
+run checks intermediate Markdown bytes, quality reports, normalized saved
+notes, exact image requests and hashes, inventories and repairs on copies.
+Both output directories are printed. A failed comparison exits nonzero.
+The browser input and image server use loopback. No paper leaves the machine.
+
 ## Replay a local collection
 
 Keep real snapshots under the ignored `output/` directory. With current builds run

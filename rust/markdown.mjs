@@ -1,7 +1,11 @@
 // Only the optional Node conversion worker loads this local, import-free module.
 export function proseRenderer(wasm, reference) {
-	const { memory, paper_input, paper_render, paper_output } =
+	const { memory, paper_input, paper_render, paper_output, paper_version } =
 		new WebAssembly.Instance(new WebAssembly.Module(wasm)).exports;
+	if (!(memory instanceof WebAssembly.Memory) || paper_version?.() !== 1 ||
+		![paper_input, paper_render, paper_output].every(fn => typeof fn === 'function')) {
+		throw new Error('Incompatible paper-markdown WebAssembly module.');
+	}
 	const decoder = new TextDecoder('utf-8', { fatal: true });
 	return (html, url) => {
 		const original = () => ({ markdown: reference(html, url), blocks: 0, bytes: 0 });

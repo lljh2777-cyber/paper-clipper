@@ -2,6 +2,7 @@
 // Never invoke a browser, use a live profile, or contact a publisher from this test.
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { execFileSync } from 'node:child_process';
 import { lstat, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import https from 'node:https';
@@ -153,12 +154,16 @@ async function runSample(sample, run) {
 }
 
 const { values } = parseArgs({ options: {
-	'rust-images': { type: 'boolean' },
+	'rust-images': { type: 'boolean' }, 'compare-rust': { type: 'boolean' },
 	replay: { type: 'string' }, 'compare-cli': { type: 'string' }, corpus: { type: 'string' }, help: { type: 'boolean', short: 'h' },
 } });
 if (values.help) {
-	console.log('node scripts/test-paper-parity.mjs [--rust-images] [--corpus <directory> | --replay <PLOS Skill run directory> [--compare-cli <CLI directory>]]');
+	console.log('node scripts/test-paper-parity.mjs [--rust-images | --compare-rust] [--corpus <directory> | --replay <PLOS Skill run directory> [--compare-cli <CLI directory>]]');
 } else {
+	if (values['compare-rust']) {
+		if (values['rust-images'] || values.replay !== undefined) throw new Error('Compare Rust against a TypeScript synthetic or corpus run.');
+		process.env.PAPER_CLIPPER_CONVERTER = 'typescript';
+	}
 	const parent = join(root, 'output/paper-parity');
 	await mkdir(parent, { recursive: true });
 	const run = await mkdtemp(join(parent, 'run-'));
@@ -196,5 +201,11 @@ if (values.help) {
 		process.exitCode = 1;
 	} finally {
 		await writeFile(join(run, 'report.json'), JSON.stringify(report, null, 2) + '\n', { flag: 'wx' });
+	}
+	if (values['compare-rust'] && report.status === 'passed') {
+		const args = [join(root, 'rust/bench/cli-parity.mjs'), run];
+		if (values.corpus) args.push(resolve(values.corpus));
+		execFileSync(process.execPath, args, { stdio: 'inherit', windowsHide: true,
+			env: { ...process.env, PAPER_CLIPPER_CONVERTER: 'rust' } });
 	}
 }

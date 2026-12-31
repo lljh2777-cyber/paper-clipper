@@ -256,6 +256,7 @@ async function captureUrl(options) {
 			outputWritten: report.outputWritten, url: report.url ?? options.input,
 			paperReport: path.join(report.artifactDirectory, 'report.json'), artifactDirectory: report.artifactDirectory,
 		});
+		if (report.attempts.at(-1)?.converter) item.converter = report.attempts.at(-1).converter;
 		if (report.assets) item.assets = report.assets;
 		if (report.integrity) Object.assign(item, { integrity: report.integrity, integrityPath: report.integrityPath });
 		if (attempt) {

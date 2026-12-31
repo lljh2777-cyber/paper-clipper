@@ -256,6 +256,11 @@ mod wasm {
     // JS writes into an initialized allocation and reads the result before
     // the next call. No pointer from the caller is ever dereferenced by Rust.
     #[unsafe(no_mangle)]
+    pub extern "C" fn paper_version() -> u32 {
+        1
+    }
+
+    #[unsafe(no_mangle)]
     pub extern "C" fn paper_input(len: usize) -> *mut u8 {
         if len > super::LIMIT {
             return std::ptr::null_mut();
@@ -323,6 +328,18 @@ mod tests {
             assert_eq!(render(value), None, "{value}");
         }
     }
+    #[test]
+    fn bounded_or_malformed_input_does_not_poison_the_next_document() {
+        for html in [
+            "x".repeat(LIMIT + 1),
+            "<div>".repeat(129),
+            "<p>Good</p><div><a></div>".to_owned(),
+        ] {
+            assert!(render(&html).is_none());
+            assert_eq!(plan("<p>Next</p>")[1][0], "Next");
+        }
+    }
+
     #[test]
     fn inline_links_and_fallback() {
         let result = plan(

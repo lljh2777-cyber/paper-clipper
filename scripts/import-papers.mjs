@@ -197,6 +197,7 @@ export async function importPapers(options, { log = console.log } = {}) {
 				if (result.report.assets) item.assets = result.report.assets;
 				if (result.report.integrity) Object.assign(item, { integrity: result.report.integrity, integrityPath: result.report.integrityPath });
 				const attempt = result.report.attempts[0];
+				if (attempt?.converter) item.converter = attempt.converter;
 				if (attempt?.quality) item.quality = attempt.quality;
 				if (attempt?.normalizations) item.normalizations = attempt.normalizations;
 				if (result.report.error || attempt?.error) item.error = result.report.error ?? attempt.error;

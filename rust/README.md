@@ -78,9 +78,9 @@ The browser extension uses its existing converter without loading this module.
 
 | PAPER_CLIPPER_CONVERTER | Behavior |
 | --- | --- |
-| `auto` | Default for Rust save and browser commands. Use the worker when both artifacts exist. |
+| `auto` | Default for Rust save and browser commands. Try the local worker, then use TypeScript on the same snapshot if conversion fails. |
 | `typescript` | Default for the Node commands. Run the existing CLI converter per template. |
-| `rust` | Require both artifacts for the built-in templates. Report a missing build at conversion time. |
+| `rust` | Require the worker and a compatible Wasm module for built-in templates. Worker errors fail the conversion. |
 
 The image engine has a separate setting. Custom template files and template
 directories retain the original converter. The built-in templates share a
@@ -97,6 +97,31 @@ Fragments over 4 MiB and unsupported structures also keep the original rules.
 This fallback only processes data in memory and never repeats a download.
 The conversion attempt in `paper.md.report.json` includes the number of
 blocks handled by Rust, their input bytes and the full extracted fragment size.
+
+### Offline diagnosis and recovery
+
+Run `paper-clipper doctor` from the release directory, or use the full binary
+path. It reports the CLI version, platform, Node version, engine choices,
+both CLI help probes and the result of rendering a small paragraph with a
+superscript. Protocol and Wasm version 1 must agree. The command uses no
+article, network connection, Vault or browser. Exit 2 means a selected
+component needs attention. If Node or the bridge cannot start, it exits 1.
+Rebuild the worker and module together after changes to their interface.
+
+In `auto`, a missing or incompatible build, worker exception, memory error,
+timeout or invalid reply selects TypeScript once for that capture. The worker
+has a 256 MiB V8 old-generation limit. Total process memory can exceed
+this value. The worker must exit before the reference
+converter starts. Each conversion phase has its own timeout. This cannot
+recover from termination of the host process or exhaustion of system memory.
+
+If an accelerated result fails output checks, the reference converter can
+verify the same saved HTML. Access, identity and unresolved equation failures
+retain the original handling. All content checks still apply. The fallback
+runs before image localization, publication and Vault writes. It never
+restarts a save or acquires a new snapshot. Look for
+`conversion.converter.fallback` in the CLI result and `attempts[].converter`
+in `paper.md.report.json`. A failed TypeScript conversion remains a failure.
 
 From the `rust` directory, verify the module with the stable toolchain.
 
@@ -164,9 +189,13 @@ $env:PAPER_CLIPPER_IMAGE_ENGINE = 'typescript'
 ```
 
 The setting also applies to `scripts/check-paper.mjs --repair-images`. Chrome
-continues to use the browser transport. An explicit Rust selection requires
-the release binary in this checkout. A failed worker does not trigger a second
-download via Node. The default TypeScript path never starts a native process.
+continues to use the browser transport. The Rust CLI defaults to
+`PAPER_CLIPPER_IMAGE_ENGINE=auto`. If the image process cannot start, the
+TypeScript downloader takes over before the first request. The report records
+`conversion.assets.fallback`. If a request may already have been sent, a
+worker failure pauses downloads. Inspect the saved inventory before retrying.
+An explicit `rust` selection requires the release binary. Direct Node commands
+default to TypeScript.
 
 Node selects renditions and TIFF companions, derives privacy-filtered cache
 keys, enforces the paper budget and writes Markdown and image records. A single
@@ -192,7 +221,7 @@ each URL, including redirects, to a local server by its SHA-256 digest.
 ```sh
 cargo build --release --locked --manifest-path rust/Cargo.toml --bins --example replay
 node scripts/build-cli.mjs
-node --test rust/bench/transfers.test.mjs rust/bench/cli.test.mjs
+node --test rust/bench/transfers.test.mjs rust/bench/cli.test.mjs rust/bench/markdown.test.mjs rust/bench/recovery.test.mjs
 ```
 
 With a local [publisher corpus](../docs/paper-parity.md) and the current CLI
