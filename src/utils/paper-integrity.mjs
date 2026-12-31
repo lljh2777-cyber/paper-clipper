@@ -3,7 +3,7 @@ import { inspectReferences } from './paper-source-checks.mjs';
 import { checkDocumentSections } from './paper-section-checks.mjs';
 import { isImageQuality, recoverySource, recoveryUrl, validateTiff } from './image-sources.mjs';
 import { plosBibliography, plosCitationNumber, plosReferenceText } from './plos-citations.mjs';
-import { dimensions, imageLimits } from './image-policy.mjs';
+import { dimensions, imageExtension, imageLimits } from './image-policy.mjs';
 export { imageLimits };
 const plain = text => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 const metric = (matched, expected, actual = expected) => !expected ? { state: 'unchecked' } :
@@ -187,6 +187,10 @@ export async function checkIntegrity(manifest, markdown, io, repair = false) {
 	async function verify(f, data) {
 		if (!data?.length || data.length > imageLimits.file) return false;
 		if (f.kind === 'tiff') validateTiff(data, 'image/tiff');
+		else {
+			const ext = f.path.split('.').pop();
+			imageExtension(data, ext === 'jpg' ? 'image/jpeg' : 'image/' + ext);
+		}
 		return f.sha256 ? data.length === f.size && await digest(data) === f.sha256 : f.kind === 'tiff';
 	}
 	async function scan(restored = []) {

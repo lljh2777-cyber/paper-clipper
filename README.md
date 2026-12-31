@@ -15,6 +15,10 @@ explains each permission and when it is used.
 Start with [Paper Agent](docs/paper-agent.md) for the command-line interface,
 local Codex Skill, installation instructions, limitations and validation results.
 
+The optional [Rust archive CLI](rust/README.md) checks saved papers offline,
+looks up DOIs, copies Chrome paper folders and creates ZIP files. Existing
+capture and save commands work without Rust.
+
 **Save Markdown + images to a local folder** writes the paper as a `.md` file,
 saves its images alongside it, and includes the archive reports. The other formats are a ZIP containing the same
 structure, a single Markdown file with image links, and Markdown copied to the

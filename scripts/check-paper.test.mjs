@@ -28,6 +28,20 @@ async function bundle(contents) {
 	return { dir, manifest };
 }
 
+test('a matching digest cannot make an HTML response a valid PNG or authorize a repair', async () => {
+	const html = Buffer.from('<html>Sign in</html>');
+	const manifest = await createIntegrity(source, 'hd', {}, note, [await imageRecord(source, file, image('large'), html)]);
+	const checked = await checkIntegrity(manifest, note, { read: async () => html });
+	assert.equal(checked.status, 'attention');
+	assert.deepEqual(checked.conflicts, [file]);
+	let writes = 0;
+	const repaired = await checkIntegrity(manifest, note, {
+		read: async () => null, fetch: async () => html, create: async () => { writes++; },
+	}, true);
+	assert.deepEqual(repaired.failed, [file]);
+	assert.equal(writes, 0);
+});
+
 test('source checks count repeated citation targets and reference text, excluding code and figure labels', () => {
 	const doc = parseHTML('<html><head><meta name="citation_doi" content="' + doi + '"></head><body>' +
 		'<div class="toc-section"><h2>Results</h2><a class="ref-tip" href="#ref">1</a><a class="ref-tip" href="#ref">1</a></div>' +

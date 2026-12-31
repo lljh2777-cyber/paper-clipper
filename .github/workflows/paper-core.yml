@@ -14,6 +14,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  rust-archive:
+    name: Rust archive / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - name: Check out source
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - name: Set up stable Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+      - name: Check formatting
+        run: cargo fmt -p paper-archive --check
+      - name: Run Clippy
+        run: cargo clippy --locked -p paper-archive --all-targets -- -D warnings
+      - name: Test archive integrity and file handling
+        run: cargo test --locked -p paper-archive
+      - name: Build and smoke-test the release CLI
+        run: cargo run --locked --release -p paper-archive -- --help
+
   browser-queue:
     name: Browser queue / Chromium / synthetic
     runs-on: ubuntu-latest
