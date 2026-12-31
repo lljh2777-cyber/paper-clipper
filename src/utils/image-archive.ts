@@ -1,4 +1,4 @@
-import { indexMarkdown, imageEdits, applyEdits } from './markdown-images.mjs';
+import { indexMarkdown, imageDestinations, localizeMarkdownImages } from './markdown-images.mjs';
 import { zip, strToU8 } from 'fflate';
 import { createIntegrity, imageRecord, type ImageRecord } from './paper-integrity.mjs';
 import { normalizeDoi, paperFolderName, paperTranslationMetadata, type PaperIdentity } from './paper-bundle';
@@ -211,11 +211,11 @@ export async function prepareImageFiles(markdown: string, source: string,
 	// A retry may reuse bytes only for the same resolution policy.
 	if (session.quality !== quality) session.completed.clear();
 	session.quality = quality;
-	const { frontmatter, nodes, definitions, images, urls } = inspectArchiveMarkdown(markdown, source);
+	const index = inspectArchiveMarkdown(markdown, source);
+	const { images, urls } = index;
 	const checks = checkContext?.inputSha256 === await markdownSha256(markdown) ? checkContext.report : unassessedManualExportChecks();
 	const files: Record<string, Uint8Array> = Object.create(null);
-	const destinations = new Map<string, string>();
-	const plosPreviews = new Map<string, string>();
+	const destinations = imageDestinations();
 	const selections: ImageSelection[] = [];
 	const jobs = imageJobs(images, source, imageSources, quality);
 	const originals = jobs.filter(job => job.original);
@@ -270,18 +270,12 @@ export async function prepareImageFiles(markdown: string, source: string,
 			const first = errors.find(error => error.reason !== 'download') ?? errors[0];
 			throw new ImageArchiveError(first.reason, first.imageNumber, errors.flatMap(error => error.requests));
 		}
-		for (const { url, stem, plos } of jobs) {
-			const item = session.completed.get(url)!;
-			const destination = `images/${stem}.${item.extension}`;
+		for (const job of jobs) {
+			const item = session.completed.get(job.url)!;
+			const destination = `images/${job.stem}.${item.extension}`;
 			files[destination] = item.bytes;
-			destinations.set(url, destination);
-			const selection: ImageSelection = { file: destination, ...displayDetails(item) };
-			if (plos && item.displaySize) {
-				if (plos.medium && item.displaySize !== 'inline') plosPreviews.set(url, plos.medium);
-				const display = item.displaySize === 'large' ? plos.large : item.displaySize === 'medium' ? plos.medium : undefined;
-				if (display) destinations.set(display, destination);
-			}
-			selections.push(selection);
+			destinations.addDisplay(job, item, destination);
+			selections.push({ file: destination, ...displayDetails(item) });
 		}
 
 		// Finish every required display image before spending remaining space on
@@ -302,7 +296,7 @@ export async function prepareImageFiles(markdown: string, source: string,
 					total += bytes.length;
 					const file = `images/${stem}.tif`;
 					files[file] = bytes;
-					destinations.set(original, file);
+					destinations.files.set(original, file);
 					selections[index].original = { status: 'downloaded', file, bytes: bytes.length };
 					originalCounts.downloaded++;
 					originalCounts.bytes += bytes.length;
@@ -317,42 +311,8 @@ export async function prepareImageFiles(markdown: string, source: string,
 	}
 	const supplements = await preparePaperAttachments(attachments);
 	Object.assign(files, supplements.files);
-	for (const [url, destination] of supplements.destinations) destinations.set(url, destination);
-	const escape = (text: string) => text.replace(/[\\[\]"]/g, '\\$&').replace(/\r?\n/g, ' ');
-	const edits = imageEdits(images, destinations);
-	for (const node of nodes) {
-		if (node.type !== 'link' && node.type !== 'linkReference') continue;
-		const definition = node.type === 'link' ? node : definitions.get(node.identifier);
-		if (!definition || !node.children.length || node.position?.start.offset === undefined || node.position.end.offset === undefined) continue;
-		const start = frontmatter.length + node.position.start.offset, end = frontmatter.length + node.position.end.offset;
-		const embedded = images.find(image => image.start >= start && image.end <= end);
-		if (embedded) {
-			// PLOS wraps the inline figure in a link to a smaller remote preview.
-			// Only edit that wrapper's destination, keeping the image edit separate.
-			const preview = plosPreviews.get(embedded.url);
-			if (preview && node.type === 'link' && node.children.length === 1 && embedded.start === start + 1) {
-				let href: string;
-				try { href = new URL(node.url, source).href; } catch { continue; }
-				if (href === preview) {
-					const title = node.title ? ` "${escape(node.title)}"` : '';
-					edits.push({ start: embedded.end, end, replacement: `](<${destinations.get(embedded.url)}>${title})` });
-				}
-			}
-			continue;
-		}
-		let destination: string | undefined;
-		try {
-			const url = new URL(definition.url, source).href;
-			const target = Object.prototype.hasOwnProperty.call(figureLinks, url) ? figureLinks[url] : url;
-			destination = destinations.get(imageUrl(target, source));
-		} catch { continue; }
-		if (!destination) continue;
-		const first = node.children[0].position?.start.offset, last = node.children[node.children.length - 1].position?.end.offset;
-		if (first === undefined || last === undefined) continue;
-		const label = markdown.slice(frontmatter.length + first, frontmatter.length + last);
-		edits.push({ start, end, replacement: `[${label}](<${destination}>${definition.title ? ` "${escape(definition.title)}"` : ''})` });
-	}
-	markdown = applyEdits(markdown, edits);
+	for (const [url, destination] of supplements.destinations) destinations.files.set(url, destination);
+	markdown = localizeMarkdownImages(markdown, source, index, destinations, figureLinks);
 	files['paper.md'] = strToU8(markdown);
 	const records: ImageRecord[] = [];
 	for (const { index, url, original, stem } of jobs) {

@@ -271,6 +271,13 @@ describe('generateFrontmatter', () => {
 		expect(result).toBe('---\ntitle: "Hello World"\nauthor: "Alice"\n---\n');
 	});
 
+	test('keeps multiline abstracts and literal backslashes inside a single YAML value', () => {
+		const abstract = 'First line\n---\nEquation \\alpha = "2"';
+		const result = generateFrontmatter([{ name: 'description', value: abstract }]);
+		expect(result.split('\n')).toHaveLength(4);
+		expect(JSON.parse(result.split('\n')[1].slice('description: '.length))).toBe(abstract);
+	});
+
 	test('returns empty string for empty properties', () => {
 		expect(generateFrontmatter([])).toBe('');
 	});

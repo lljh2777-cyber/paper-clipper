@@ -3,7 +3,7 @@
 // storage-utils, browser globals). All browser-dependent behavior is injected
 // via parameters.
 
-import { sanitizeFileName, getDomain, escapeDoubleQuotes } from './string-utils';
+import { sanitizeFileName, getDomain } from './string-utils';
 import { Property } from '../types/types';
 import dayjs from 'dayjs';
 import { firstPublicationDate } from './publication-date';
@@ -51,7 +51,7 @@ export function buildVariables(params: BuildVariablesParams): Record<string, str
 		'{{selectionHtml}}': (params.selectionHtml || '').trim(),
 		'{{date}}': timestamp,
 		'{{time}}': timestamp,
-		'{{description}}': (params.description || '').trim(),
+		'{{description}}': (params.description || '').trim().replace(/\s*[\r\n]+\s*/g, ' '),
 		'{{domain}}': getDomain(currentUrl),
 		'{{favicon}}': params.favicon || '',
 		'{{fullHtml}}': (params.fullHtml || '').trim(),
@@ -178,7 +178,7 @@ export function generateFrontmatter(
 				if (items.length > 0) {
 					frontmatter += '\n';
 					items.forEach(item => {
-						frontmatter += `  - "${escapeDoubleQuotes(item)}"\n`;
+						frontmatter += `  - ${JSON.stringify(item)}\n`;
 					});
 				} else {
 					frontmatter += '\n';
@@ -200,7 +200,7 @@ export function generateFrontmatter(
 				frontmatter += property.value.trim() !== '' ? ` ${property.value}\n` : '\n';
 				break;
 			default:
-				frontmatter += property.value.trim() !== '' ? ` "${escapeDoubleQuotes(property.value)}"\n` : '\n';
+				frontmatter += property.value.trim() !== '' ? ` ${JSON.stringify(property.value)}\n` : '\n';
 		}
 	}
 	frontmatter += '---\n';

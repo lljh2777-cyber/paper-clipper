@@ -104,20 +104,25 @@ moving them, including when copying into an Obsidian Vault.
 The CLI, Skill and extension use the PLOS figure DOI or an explicit number in
 the image alt text to name files such as `Fig-3.png`, `Table-S2.png` or
 `Extended-Fig-1.jpg`. Different URLs with the same label get a numeric suffix
-such as `Fig-3-2.png`. Unnumbered or conflicting labels retain sequential
-names. Existing archives are left alone.
+such as `Fig-3-2.png`. Unnumbered or conflicting labels use the position of
+the unique image URL in the paper, such as `image-1.webp`. Existing archives
+keep their original paths, including names such as `image-001.webp`.
 
 The downloader runs only after the paper body passes existing content checks.
-Within a paper, repeated image URLs share one attachment; ordinary links to the
-same URL remain unchanged. HD downloads use the publisher rules above.
-A failed preferred request falls back to the embedded URL, with the selection
-recorded in `assets.items[].selection` (`preferred`, `original-fallback`, or
-`original`). Signed URLs stay intact; unfamiliar Nature query parameters are
-not rewritten. Image formulas remain images,
-not newly inferred TeX. A Markdown parser with source positions confines edits to
-image nodes; prose, code, dollar-delimited formulas, citations and frontmatter are
-not rewritten. Reference-style image uses are made inline while shared link
-definitions are retained. HTML `img src` is supported; a localized `img` loses its
+Repeated image URLs share one attachment. Links to saved images and their
+matching TIFFs point to local files. A figure reference such as `[1b](#Fig1)`
+also points to the local image when the page associates that target with one
+image in the Markdown. Missing or ambiguous targets and unrelated links keep
+their original URLs. Resolving a link never starts another download.
+
+HD downloads use the publisher rules above. A failed preferred request falls
+back to the embedded URL, with the selection recorded in `assets.items[].selection`
+(`preferred`, `original-fallback`, or `original`). Signed URLs stay intact.
+Unfamiliar Nature query parameters are preserved. Image formulas remain images.
+A Markdown parser uses source positions to edit the image and link uses while
+preserving prose, code, dollar-delimited formulas, citations and frontmatter.
+Reference-style uses are made inline while shared link definitions are retained.
+The CLI supports HTML `img src`. A localized `img` loses its
 own `srcset` so the reader uses the saved source.
 
 Supported downloadable types are PNG, JPEG, GIF, WebP and AVIF, with both MIME

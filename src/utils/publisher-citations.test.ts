@@ -34,6 +34,9 @@ const makeDocument = (input = html) => new DOMParser().parseFromString(input, 't
 describe('publication date in the clipping template', () => {
 	const source = 'https://journals.plos.org/example/article?id=synthetic';
 	test.each([
+		['<meta name="citation_publication_date" content="2022 Jun 9">', '', '2022-06-09'],
+		['<meta name="citation_publication_date" content="2024 February 29">', '', '2024-02-29'],
+		['<meta name="citation_publication_date" content="2023 Feb 29">', '', ''],
 		['<meta name="citation_date" content="2013年10月24日">', '', '2013-10-24'],
 		['<meta name="citation_date" content="2013/02/30">', 'Published: October 24, 2013', '2013-10-24'],
 		['<meta name="citation_publication_date" content="2013/10/24">', 'Published: October 25, 2013', '2013-10-24'],

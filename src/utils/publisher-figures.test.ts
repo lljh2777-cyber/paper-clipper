@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, test, vi } from 'vitest';
+import { parseHTML } from 'linkedom';
 import Defuddle from 'defuddle';
 import { createMarkdownContent } from 'defuddle/full';
 import { clip } from '../api';
@@ -21,6 +22,33 @@ const figure = `<figure><figcaption><b id="Fig1">Fig. 1: Model overview.</b></fi
 const html = `<!doctype html><html><head><title>Figure fixture</title></head><body><article><h1>Figure fixture</h1><h2>Results</h2><p>${paragraph}</p>${figure}<p>After figure marker.</p><h2>Methods</h2><p>${paragraph}</p></article></body></html>`;
 const template: Template = { id: 'test', name: 'Test', behavior: 'create', noteNameFormat: '{{title}}', path: '', noteContentFormat: '{{content}}', properties: [] };
 const makeDocument = () => new DOMParser().parseFromString(html, 'text/html');
+
+test('Copernicus restores accordion sections and keeps figure and table captions without viewer controls', () => {
+	const page = 'https://essd.copernicus.org/articles/15/1/2023/essd-15-1-2023.html';
+	const fixture = `<div class="article">
+		<div class="header-block"><div class="citation-header">Citation</div><div class="citation-header">Citation</div></div>
+		<div class="sec"><div class="header-element"><span><div class="h1" id="Ch1.S2"><span class="label">2</span> Methods<span class="triangleWrapper">Open</span></div></span></div>
+		<div class="section2-content"><div class="sec"><h2 id="Ch1.S2.SS1">2.1 Details</h2><p>${paragraph}</p>
+		<div class="fig"><a class="figure-link" href="web.png"><img src="thumb.png" alt="https://example.org/figure"></a>
+		<div class="caption"><p><strong class="caption-number">Figure&nbsp;1</strong>Area in km<sup>2</sup>.</p></div>
+		<p class="downloads"><a class="figure-download">Download</a></p></div>
+		<div class="table-wrap"><div class="caption"><p><strong class="caption-number">Table 1</strong>Site counts.</p></div>
+		<a class="table-link" href="table.png"><img src="table-thumb.png"></a><p class="downloads">Download XLSX</p></div>
+		</div></div></div></div><div id="page_colum_left_container"><div class="articleNavigation">Turn MathJax on</div></div>`;
+	const original = new DOMParser().parseFromString(fixture, 'text/html');
+	const prepared = prepareDocumentForExtraction(original, page);
+	expect(prepared.getElementById('Ch1.S2')?.tagName).toBe('H2');
+	expect(prepared.getElementById('Ch1.S2')?.textContent).toBe('2 Methods');
+	expect(prepared.getElementById('Ch1.S2.SS1')?.tagName).toBe('H3');
+	expect(prepared.querySelectorAll('.citation-header')).toHaveLength(1);
+	expect(Array.from(prepared.querySelectorAll('img'), img => img.alt)).toEqual(['Figure 1', 'Table 1']);
+	expect(prepared.querySelector('.caption sup')?.textContent).toBe('2');
+	expect(prepared.querySelector('.table-wrap .caption')?.textContent).toContain('Site counts.');
+	expect(prepared.querySelector('.downloads, .articleNavigation, a.figure-link, a.table-link')).toBeNull();
+	expect(original.querySelectorAll('.downloads')).toHaveLength(2);
+	expect(prepareDocumentForExtraction(prepared, page)).toBe(prepared);
+	expect(prepareDocumentForExtraction(original, 'https://essd.copernicus.org.example.org/')).toBe(original);
+});
 
 describe.each([['biorxiv', 'v1'], ['medrxiv', 'v2']])('%s full text', (publisher, version) => {
 	const source = `https://www.${publisher}.org/content/10.64898/2026.05.05.123456${version}.full`;
@@ -369,6 +397,23 @@ describe('unified MathJax, MathML and Frontiers preprocessing', () => {
 		expect(mathNodes[0].getAttribute('data-latex')).not.toContain('\\hdots');
 		expect(mathNodes[1].getAttribute('data-latex')).toContain('\\begin{matrix}');
 		expect(prepareDocumentForExtraction(prepared, 'https://example.org/math')).toBe(prepared);
+	});
+
+	test('preserves Frontiers MathML spacing and publication history in both DOM serializers', () => {
+		const page = 'https://www.frontiersin.org/journals/test/articles/10.3389/test.2024.0001/full';
+		const html = '<article><math><mtable><mtr><mtd><mtable><mtr><mtd><mi>x</mi><mtext>&nbsp;</mtext><mi>y</mi>' +
+			'</mtd></mtr></mtable></mtd></mtr></mtable></math>' +
+			'<div class="Summary"><div class="Summary__dates"><div><p class="h5">Received</p><p>12 October 2022</p></div>' +
+			'<div><p class="h5">Volume</p><p>13 - 2022</p></div></div></div></article>';
+		for (const source of [new DOMParser().parseFromString(html, 'text/html'), parseHTML('<html><body>' + html + '</body></html>').document]) {
+			const prepared = prepareDocumentForExtraction(source, page);
+			const latex = prepared.querySelector('math')?.getAttribute('data-latex');
+			expect(latex).toContain('\\textrm{ }');
+			expect(latex).not.toContain('nbsp');
+			expect(prepared.querySelector('.Summary > p')?.textContent).toBe('Received: 12 October 2022 · Volume: 13 - 2022');
+			expect(source.querySelector('.Summary__dates')).not.toBeNull();
+			expect(prepareDocumentForExtraction(prepared, page)).toBe(prepared);
+		}
 	});
 
 	test('unwraps Frontiers lightbox figure buttons and resolves ArticleReference links idempotently', () => {

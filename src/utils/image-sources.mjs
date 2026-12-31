@@ -22,19 +22,105 @@ export function plosFigureId(url, source) {
 		(params.size === 2 || (params.size === 3 && params.get('download') === ''))) return id;
 }
 
+const declaredUrl = (value, source) => value ? imageUrl(value, source)?.href ?? '' : '';
+
+function declaredImages(figure, source) {
+	const values = [];
+	for (const element of Array.from(figure.querySelectorAll('img, picture > source'))) {
+		for (const attr of ['src', 'data-src']) values.push(declaredUrl(element.getAttribute(attr), source));
+		for (const attr of ['srcset', 'data-srcset']) {
+			// Split URL/descriptor pairs, retaining commas inside a URL. Reject
+			// unfamiliar descriptors instead of inventing an image address.
+			let remaining = element.getAttribute(attr) ?? '';
+			while (remaining) {
+				remaining = remaining.replace(/^[\s,]+/, '');
+				const token = remaining.match(/^\S+/)?.[0];
+				if (!token) break;
+				remaining = remaining.slice(token.length);
+				let descriptor = '';
+				if (!token.endsWith(',')) {
+					const comma = remaining.indexOf(',');
+					descriptor = (comma < 0 ? remaining : remaining.slice(0, comma)).trim();
+					remaining = comma < 0 ? '' : remaining.slice(comma + 1);
+				}
+				if (descriptor && !/^(?:\d+w|(?:\d+(?:\.\d+)?|\.\d+)x)\s*$/.test(descriptor)) continue;
+				values.push(declaredUrl(token.replace(/,+$/, ''), source));
+			}
+		}
+	}
+	return new Set(values.filter(Boolean));
+}
+
+// Use explicit DOM associations and the images actually in the edited Markdown;
+// never infer figure numbers from image order or guess CDN filenames.
+export function figureLinksForImages(document, source, occurrences, preferredImages) {
+	const page = declaredUrl(source, source);
+	if (!page || !occurrences.length) return {};
+	const images = new Set(occurrences.map(image => declaredUrl(image.url, source)).filter(Boolean));
+	const idCounts = new Map();
+	for (const element of Array.from(document.querySelectorAll('[id]'))) idCounts.set(element.id, (idCounts.get(element.id) ?? 0) + 1);
+	const candidates = new Map();
+	const add = (url, image) => {
+		const values = candidates.get(url) ?? new Set();
+		values.add(image); candidates.set(url, values);
+	};
+	const nature = /(^|\.)nature\.com$|^link\.springer\.com$|(^|\.)biomedcentral\.com$/.test(new URL(page).hostname);
+	const selector = nature ? 'figure, .c-article-supplementary__item:has(h3 a[data-supp-info-image])' : 'figure';
+	for (const figure of Array.from(document.querySelectorAll(selector))) {
+		if (figure.querySelectorAll('img').length > 1) continue;
+		const declared = declaredImages(figure, source);
+		for (const original of [...declared]) {
+			const preferred = preferredImages[original];
+			if (typeof preferred === 'string') declared.add(preferred);
+			else if (preferred?.large) declared.add(preferred.large);
+		}
+		const extended = nature ? figure.querySelector('h3 a[data-supp-info-image]') : null;
+		if (extended) declared.add(declaredUrl(extended.getAttribute('data-supp-info-image'), source));
+		const matches = [...declared].filter(url => images.has(url));
+		if (matches.length !== 1) continue;
+		for (const element of [figure, ...Array.from(figure.querySelectorAll('[id]'))]) {
+			if (!element.id || idCounts.get(element.id) !== 1) continue;
+			const url = new URL(page); url.hash = element.id;
+			add(url.href, matches[0]);
+		}
+		// Extended figures use a separate figure page as well as an article ID.
+		if (extended?.getAttribute('href')) {
+			const target = declaredUrl(extended.getAttribute('href'), source);
+			if (target.startsWith(`${page.replace(/\/$/, '')}/figures/`)) add(target, matches[0]);
+		}
+	}
+	return Object.fromEntries([...candidates].filter(([, values]) => values.size === 1).map(([url, values]) => [url, [...values][0]]));
+}
+
+// Copernicus uses the same journal, volume, start page and year in both
+// the article path and each asset name. Never synthesize an image URL.
+function copernicusArticle(page) {
+	if (page?.protocol !== 'https:' || page.port || !/^[a-z][a-z0-9-]*\.copernicus\.org$/.test(page.hostname)) return;
+	const match = /^(\/articles\/(\d+)\/(\d+)\/(\d{4})\/)([^/]*)$/.exec(page.pathname);
+	if (!match) return;
+	const name = [page.hostname.split('.')[0], match[2], match[3], match[4]].join('-');
+	if (!match[5] || match[5] === name + '.html') return match[1] + name + '-';
+}
+
+function copernicusStem(url, page) {
+	const prefix = copernicusArticle(page);
+	if (!prefix || url.origin !== page.origin || url.search || !url.pathname.startsWith(prefix)) return;
+	const match = /^([ft])(\d{2,5})(?:-(?:thumb|web))?\.png$/.exec(url.pathname.slice(prefix.length));
+	if (match && Number(match[2])) return (match[1] === 'f' ? 'Fig-' : 'Table-') + Number(match[2]);
+}
+
 // Keep names independent of download order and server-supplied filenames.
-// For a PLOS figure the validated DOI takes precedence over placeholder alt text.
+// Validated publisher identifiers take precedence over placeholder alt text.
 export function imageFileStems(images, source) {
 	const labels = new Map();
+	const page = imageUrl(source);
 	for (const { url, alt } of images) {
 		const target = imageUrl(url, source);
 		if (!target) continue;
 		const id = plosFigureId(target, source);
 		const number = id && Number(id.split('.g').pop());
-		let stem;
-		if (Number.isSafeInteger(number) && number > 0) {
-			stem = 'Fig-' + number;
-		} else {
+		let stem = Number.isSafeInteger(number) && number > 0 ? 'Fig-' + number : copernicusStem(target, page);
+		if (!stem) {
 			const label = /^(extended data\s+)?(fig(?:ure)?\.?|table)\s*(s?)([1-9]\d{0,4})([a-z]?)(?=$|\s|[.:](?:\s|$))/i.exec(alt?.trim() ?? '');
 			if (!label) continue;
 			const [, extended, type, supplement, digits, panel] = label;
@@ -156,7 +242,10 @@ export function recoveryUrl(value, source, file, tiff) {
 		return;
 	}
 	if (tiff !== /\.tiff?$/i.test(url.pathname)) return;
-	if (figureKey(url, page, publisherFor(page))) return url.href;
+	const publisher = publisherFor(page);
+	const key = figureKey(url, page, publisher);
+	if (publisher === 'copernicus') return key && file.split('/').pop() === key + '.png' ? url.href : undefined;
+	if (key) return url.href;
 	if (tiff || url.search) return;
 	if (url.origin === page.origin && (
 		(isHighWirePreprintHost(page.hostname) && /^\/content\/(?:bio|med)rxiv\/early\/\d{4}\/\d{2}\/\d{2}\/[\d.]+\/F\d+\.(?:medium\.gif|large\.jpg)$/.test(url.pathname)) ||
@@ -173,6 +262,7 @@ function publisherFor(page) {
 	if (/^(?:www\.)?science\.org$/.test(page.hostname)) return 'science';
 	if (/^(?:[a-z0-9-]+\.)?onlinelibrary\.wiley\.com$/.test(page.hostname)) return 'wiley';
 	if (page.hostname === 'pmc.ncbi.nlm.nih.gov') return 'pmc';
+	if (copernicusArticle(page)) return 'copernicus';
 }
 
 // Validate both the image in Markdown and each candidate again on the
@@ -185,6 +275,7 @@ function figureKey(url, page, publisher) {
 	if (!/^[a-z0-9][a-z0-9_.-]*\.(?:jpe?g|png|webp|gif|avif|tiff?)$/i.test(name)) return;
 	const stem = name.replace(/\.[^.]+$/, '').replace(/(?:[._-](?:lrg|large|small|thumb|full|medium|hires|sml|[sm]))$/i, '');
 	switch (publisher) {
+		case 'copernicus': return copernicusStem(url, page);
 		case 'frontiers': {
 			if (url.origin !== page.origin) return;
 			const article = /\/articles\/10\.3389\/[^/]*\.(\d+)(?:\/|$)/i.exec(page.pathname);
@@ -228,18 +319,33 @@ function declaredVariant(url, target, page, publisher, tiff) {
 	if (!target || target.href === url.href || /\.tiff?$/i.test(target.pathname) !== tiff) return false;
 	const key = figureKey(url, page, publisher);
 	if (!key || key !== figureKey(target, page, publisher)) return false;
+	if (publisher === 'copernicus') return /-(thumb|web)\.png$/.test(url.pathname) &&
+		!target.pathname.endsWith('-thumb.png') && !(url.pathname.endsWith('-web.png') && target.pathname.endsWith('-web.png'));
 	if (publisher === 'pmc' && url.origin === target.origin && url.pathname.split('/')[3] !== target.pathname.split('/')[3]) return false;
 	return tiff || !/(?:\/(?:small|thumb(?:nail)?)\/|[._-](?:thumb|small|sml|[sm])\.\w+$)/i.test(target.pathname);
 }
 
 function collectDeclaredFigures(document, page, publisher, sources) {
-	for (const img of document.querySelectorAll('figure img, .figure img, .fig img, .image-container img')) {
+	const selector = publisher === 'copernicus' ? 'img[data-printversion], a.figure-link img, a.table-link img' :
+		'figure img, .figure img, .fig img, .image-container img';
+	for (const img of document.querySelectorAll(selector)) {
 		if (img.closest('pre, code, math, noscript, .inline-formula, .disp-formula')) continue;
 		const box = img.closest('figure, .figure, .fig') ?? img.closest('.image-container');
 		const url = ['data-src', 'src'].map(attr => img.getAttribute(attr))
 			.filter(Boolean).map(value => imageUrl(value, page)).find(target => figureKey(target, page, publisher));
 		if (!url) continue;
 		const hints = {};
+		if (publisher === 'copernicus') {
+			const link = img.closest('a.figure-link, a.table-link');
+			for (const value of [img.getAttribute('data-printversion'), link?.getAttribute('href'), img.getAttribute('data-webversion')]) {
+				const target = value && imageUrl(value, page);
+				if (!declaredVariant(url, target, page, publisher, false)) continue;
+				if (target.pathname.endsWith('-web.png')) hints.medium ??= target.href;
+				else hints.large ??= target.href;
+			}
+			if (hints.large || hints.medium) sources[url.href] = hints;
+			continue;
+		}
 		const consider = value => {
 			const target = value && imageUrl(value, page);
 			if (declaredVariant(url, target, page, publisher, true)) hints.original ??= target.href;
@@ -321,6 +427,12 @@ export function imageDownloadPlan(original, source, sources = {}, quality = defa
 	const publisher = publisherFor(page);
 	if (publisher) {
 		const large = typeof hint?.large === 'string' && imageUrl(hint.large, page);
+		if (publisher === 'copernicus') {
+			const medium = typeof hint?.medium === 'string' && imageUrl(hint.medium, page);
+			const candidates = [large, medium].filter(target => declaredVariant(url, target, page, publisher, false))
+				.map(target => target.href);
+			return { candidates: [...new Set([...candidates, url.href])] };
+		}
 		const tiff = originals && typeof hint?.original === 'string' && imageUrl(hint.original, page);
 		const preferred = frontiersFullImage(url, page) ||
 			(declaredVariant(url, large, page, publisher, false) && large.href);

@@ -11,6 +11,8 @@ import { createImageArchive, prepareImageFiles } from './image-archive';
 import { cellAuthorYearHtml, cellAuthorYearUrl } from '../../scripts/fixtures/cell-author-year.mjs';
 import { natureFiguresHtml, natureFiguresUrl } from '../../scripts/fixtures/nature-figures.mjs';
 import { collectFigureLinks } from './figure-links';
+import { parseHTML } from 'linkedom';
+import { inspectContent } from './paper-integrity.mjs';
 
 const cell = 'https://www.cell.com/cell/fulltext/synthetic-checks';
 const nature = 'https://www.nature.com/articles/synthetic-checks';
@@ -56,6 +58,29 @@ describe('manual export preservation reports', () => {
 		const markdown = createMarkdownContent(new Defuddle(prepareDocumentForExtraction(document, cellAuthorYearUrl), { url: cellAuthorYearUrl }).parse().content, cellAuthorYearUrl);
 		return { document, source: cellAuthorYearUrl, extractedMarkdown: markdown, templateMarkdown: markdown };
 	}
+	it('checks the same Cell references on CLI HTML and a browser snapshot, including merged tables', async () => {
+		const capture = authorSnapshot();
+		const { document } = parseHTML(cellAuthorYearHtml);
+		const cli = inspectContent(document, capture.source, capture.templateMarkdown);
+		const browser = await prepareManualExportChecks(capture, capture.templateMarkdown);
+		expect(cli.references).toEqual({ state: 'pass', expected: 2, matched: 2, actual: 2 });
+		expect(cli.references).toEqual(browser.content?.references);
+	});
+
+	it.each(['https://www.nature.com/articles/test', 'https://link.springer.com/article/10.1234/test'])(
+		'checks ordered headings and paragraphs from the captured document for %s', async source => {
+			const html = '<div class="c-article-body"><div class="main-content"><section data-title="Results">' +
+				'<h2 class="c-article-section__title">Results</h2><div class="c-article-section__content">' +
+				'<p>First result.</p><h3>Validation</h3><p>Final measurement.</p></div></section></div></div>';
+			const document = new DOMParser().parseFromString(html, 'text/html');
+			const md = '## Results\n\nFirst result.\n\n### Validation\n\nFinal measurement.';
+			const capture = { document, source, extractedMarkdown: md, templateMarkdown: md };
+			for (const [text, matched] of [[md, 2], [md.replace('Final measurement.', 'Changed result.'), 1]] as const) {
+				const checks = await prepareManualExportChecks(capture, text);
+				expect(checks.content?.sections).toEqual({ state: matched === 2 ? 'pass' : 'attention', expected: 2, actual: 2, matched });
+				expect(checks.content?.sections).toEqual(inspectContent(parseHTML(html).document, source, text).sections);
+			}
+		});
 	it('checks author-year labels, caption citations and both HTML/Markdown table citations without changing source', () => {
 		for (const html of [cellAuthorYearHtml, cellAuthorYearHtml.replace('<tr><td colspan="3">Synthetic resources</td></tr>', '')]) {
 			const capture = authorSnapshot(html), before = capture.document.documentElement.outerHTML;
@@ -81,6 +106,7 @@ describe('manual export preservation reports', () => {
 		const report = checkManualExport(capture, edit(capture.templateMarkdown));
 		expect(report.stages.extraction.references.status).toBe('passed');
 		expect(report.stages.output.references.status).toBe('failed');
+		expect(inspectContent(parseHTML(cellAuthorYearHtml).document, capture.source, edit(capture.templateMarkdown)).references.state).toBe('attention');
 	});
 	it('checks actual converted collapsed Cell captions, complete references and formulas, without mutating the source', () => {
 		const capture = snapshot();

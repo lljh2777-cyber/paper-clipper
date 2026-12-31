@@ -42,7 +42,11 @@ test('fails on duplicate, remote, untracked or missing figures and leftover down
 	}
 });
 
-test('does not normalize per-run directory names in code or ordinary links', () => {
+test('normalizes only links to inventory files and preserves code and other links', () => {
+	const linked = body + '\n[Fig. 1](images/Fig-1.png)';
+	const moved = linked.replaceAll('images/', 'paper.assets-abc123/');
+	assert.deepEqual(articleSignature(linked, [display]),
+		articleSignature(moved, [{ ...display, path: 'paper.assets-abc123/Fig-1.png' }]));
 	for (const suffix of ['\n[link](images/Fig-1.png)', '\n    images/Fig-1.png']) {
 		assert.notEqual(articleSignature(body + suffix, [display]).bodySha256,
 			articleSignature(body + suffix.replace('images/', 'paper.assets-abc123/'), [display]).bodySha256);

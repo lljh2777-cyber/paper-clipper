@@ -14,5 +14,6 @@ export function imageFileStems(images: { url: string; alt?: string | null }[], s
 export function collectPlosFigures(document: Document, source: string): Map<string, PlosFigureSources>;
 export function validateTiff(bytes: Uint8Array, contentType: string): void;
 export function collectImageSources(document: Document, source: string): ImageSources;
+export function figureLinksForImages(document: Document, source: string, occurrences: { url: string }[], preferredImages: ImageSources): Record<string, string>;
 export function imageDownloadPlan(original: string, source: string, sources?: ImageSources, quality?: ImageQuality): { candidates: string[]; plos?: PlosFigureSources; original?: string };
 export function imageDownloadCandidates(original: string, source: string, sources?: ImageSources, quality?: ImageQuality): string[];

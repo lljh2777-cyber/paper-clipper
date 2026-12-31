@@ -17,6 +17,8 @@ import { imagePath } from '../src/utils/paper-integrity.mjs';
 import { saveChrome } from './fixtures/parity-chrome.mjs';
 import { compareSaves, compareZip, inspectSave, sha256, verifyRecovery, verifySample } from './fixtures/parity-checks.mjs';
 import { plosFixture } from './fixtures/parity-plos.mjs';
+import { publisherFixtures } from './fixtures/parity-publishers.mjs';
+import { corpusCases } from './fixtures/parity-corpus.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
@@ -69,10 +71,18 @@ async function replay(sample, route, save) {
 		const { bytes, status = 200, type } = lookup(url);
 		return new Response(bytes, { status, headers: { 'Content-Type': type ?? 'text/plain' } });
 	};
-	const guards = [mock.method(https, 'get', get), mock.method(http, 'get', get)];
+	const localFetch = globalThis.fetch;
+	const guards = [mock.method(https, 'get', get), mock.method(http, 'get', get),
+		mock.method(globalThis, 'fetch', (url, options) => {
+			const target = new URL(url);
+			assert.ok(target.protocol === 'http:' && target.hostname === '127.0.0.1' &&
+				options?.redirect === 'error' && options.method === 'POST', 'Unexpected network request in offline replay');
+			return localFetch(url, options);
+		})];
 	try {
 		const result = await save(imageResponse);
-		assert.deepEqual(requests.sort(), [...sample.responses.keys()].sort(), route + ' requested wrong or duplicate assets');
+		assert.deepEqual(requests.sort().map(sha256), [...sample.responses.keys()].sort().map(sha256),
+			route + ' requested wrong or duplicate assets (' + requests.length + '/' + sample.responses.size + ')');
 		return result;
 	} finally {
 		for (const guard of guards) guard.mock.restore();
@@ -92,18 +102,17 @@ async function submitSnapshot({ doi, html, source }, dir, flags) {
 	await response.text();
 	assert.equal(response.status, 202);
 	const saved = await result;
-	assert.equal(saved.status, 'saved', saved.error);
+	assert.equal(saved.status, 'saved', saved.error ?? 'Skill status ' + saved.status);
 	assert.equal(saved.conversion.quality.paperIdentity.status, 'passed');
 	return dirname(saved.output);
 }
 
 async function runSample(sample, run) {
 	const { source, quality, baseline } = sample;
-	const dir = join(run, quality);
+	const dir = join(run, sample.id ?? quality);
 	const flags = quality === 'hd-original' ? [] : ['--image-quality', quality];
 	const skill = await replay(sample, 'Skill', () => submitSnapshot(sample, join(dir, 'skill'), flags));
-	const reference = await inspectSave(skill);
-	verifySample(sample, reference);
+	const reference = await inspectSave(skill, { markers: sample.markers });
 	if (baseline) compareSaves(baseline, reference, 'Recorded Skill');
 	const capture = join(skill, 'capture', 'paper.html');
 	const cli = join(dir, 'cli');
@@ -131,39 +140,49 @@ async function runSample(sample, run) {
 	const paths = Object.fromEntries(Object.entries({ skill, cli, extension, zip }).map(([key, path]) =>
 		[key, relative(run, path).replaceAll('\\', '/')]));
 	const repair = quality === 'hd-original' ? await verifyRecovery(folder.files, sample.responses) : undefined;
+	verifySample(sample, reference);
 	return { status: 'passed', inputSha256: sha256(html), paths, repair, ...reference };
 }
 
 const { values } = parseArgs({ options: {
-	replay: { type: 'string' }, 'compare-cli': { type: 'string' }, help: { type: 'boolean', short: 'h' },
+	replay: { type: 'string' }, 'compare-cli': { type: 'string' }, corpus: { type: 'string' }, help: { type: 'boolean', short: 'h' },
 } });
 if (values.help) {
-	console.log('node scripts/test-paper-parity.mjs [--replay <PLOS Skill run directory> [--compare-cli <CLI directory>]]');
+	console.log('node scripts/test-paper-parity.mjs [--corpus <directory> | --replay <PLOS Skill run directory> [--compare-cli <CLI directory>]]');
 } else {
 	const parent = join(root, 'output/paper-parity');
 	await mkdir(parent, { recursive: true });
 	const run = await mkdtemp(join(parent, 'run-'));
-	const report = { schemaVersion: 1, mode: values.replay ? 'recorded' : 'synthetic', status: 'failed', cases: [] };
+	const report = { schemaVersion: 1, mode: values.corpus ? 'corpus' : values.replay ? 'recorded' : 'synthetic', status: 'failed', cases: [] };
 	console.log('Paper parity:', run);
 	try {
 		const cli = values['compare-cli'];
 		if (values.replay === '' || cli === '' || (cli && !values.replay)) throw new Error('Provide a Skill directory with --replay before --compare-cli.');
-		const cases = values.replay ? [await recordedSample(values.replay)] : ['hd-original', 'hd', 'standard'].map(plosFixture);
+		if (values.corpus === '' || (values.corpus && values.replay)) throw new Error('Use --corpus <directory> separately from --replay.');
+		const cases = values.corpus ? await corpusCases(values.corpus) : values.replay ? [await recordedSample(values.replay)]
+			: [...['hd-original', 'hd', 'standard'].map(plosFixture), ...publisherFixtures()];
 		for (const sample of cases) {
-			report.currentQuality = sample.quality;
-			if (cli) {
-				compareSaves(sample.baseline, await inspectSave(cli), 'Independent CLI');
-				report.independentCli = 'passed';
+			const { id = sample.quality, publisher, doi } = sample;
+			try {
+				if (cli) {
+					compareSaves(sample.baseline, await inspectSave(cli), 'Independent CLI');
+					report.independentCli = 'passed';
+				}
+				const result = await runSample(sample.load ? { ...sample, ...await sample.load() } : sample, run);
+				report.cases.push({ id, publisher, ...result });
+				console.log(id, 'passed: Skill, CLI, Chrome folder and ZIP,', result.files.length, 'image file(s)');
+			} catch (error) {
+				const message = error.message.split('\n')[0].slice(0, 240);
+				report.cases.push({ id, publisher, doi, status: 'failed', error: message });
+				console.error(id, message, error.stack?.split('\n').find(line => line.includes('    at ')));
 			}
-			const result = await runSample(sample, run);
-			report.cases.push(result);
-			console.log(sample.quality, 'passed: Skill, CLI, Chrome folder and ZIP,', result.files.length, 'images');
 		}
-		report.currentQuality = undefined;
+		const failures = report.cases.filter(entry => entry.status === 'failed');
+		if (failures.length) throw new Error(failures.length + ' paper parity case(s) failed');
 		report.status = 'passed';
 	} catch (error) {
 		report.error = error.message;
-		console.error(error);
+		console.error(error.message);
 		process.exitCode = 1;
 	} finally {
 		await writeFile(join(run, 'report.json'), JSON.stringify(report, null, 2) + '\n', { flag: 'wx' });

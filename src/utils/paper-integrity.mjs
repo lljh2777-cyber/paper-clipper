@@ -1,4 +1,6 @@
 import { bodyOnly as body, indexMarkdown } from './markdown-images.mjs';
+import { inspectReferences } from './paper-source-checks.mjs';
+import { checkDocumentSections } from './paper-section-checks.mjs';
 import { isImageQuality, recoverySource, recoveryUrl, validateTiff } from './image-sources.mjs';
 import { plosBibliography, plosCitationNumber, plosReferenceText } from './plos-citations.mjs';
 import { dimensions, imageLimits } from './image-policy.mjs';
@@ -59,13 +61,13 @@ export function inspectContent(document, source, markdown, checks = {}) {
 	};
 	// Reuse stricter publisher-specific checks where they cover the output.
 	const detail = checks.stages?.output;
-	const sourceSections = checks.outputSourceSections ?? checks.sourceSections;
+	const sourceSections = checks.outputSourceSections ?? checks.sourceSections ?? checkDocumentSections(document, markdown, source);
 	if (sourceSections?.expectedSections && ['passed', 'failed'].includes(sourceSections.status)) {
 		result.sections = metric(sourceSections.sections.filter(s => !s.errors.length).length, sourceSections.expectedSections);
 	}
 	for (const [name, check] of Object.entries({
 		captions: detail?.captions ?? checks.outputFigureCaptions ?? checks.figureCaptions,
-		references: detail?.references,
+		references: detail?.references ?? inspectReferences(document, source, markdown),
 	})) {
 		if (check?.expected && ['passed', 'failed'].includes(check.status) && result[name].state !== 'attention') {
 			result[name] = metric(check.matched, check.expected);

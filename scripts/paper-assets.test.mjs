@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { parseHTML } from 'linkedom';
 import { marked } from 'marked';
 import { assetLimits, collectImages, collectPlosFigures, fetchImage, imageAttachments, imageExtension, isPublicAddress, localizeImages } from './paper-assets.mjs';
-import { collectImageSources, imageDownloadCandidates } from '../src/utils/image-sources.mjs';
+import { collectImageSources, imageDownloadCandidates, imageFileStems, recoveryUrl } from '../src/utils/image-sources.mjs';
+import { imagePath } from '../src/utils/paper-integrity.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aDXsAAAAASUVORK5CYII=', 'base64');
@@ -37,8 +38,39 @@ test('numbered assets use stable safe names, preserve repeated references and ke
 	const { report, markdown } = await localizeImages(input, options('named'), { download: async () => image });
 	assert.equal(report.downloaded, 6);
 	assert.deepEqual(collectImages(markdown).map(i => path.basename(i.url)), [
-		'Fig-4.png', 'Fig-4.png', 'Fig-4-2.png', 'Table-S2.png', 'image-004.png', 'image-005.png', 'image-005.png', 'Table-1.png',
+		'Fig-4.png', 'Fig-4.png', 'Fig-4-2.png', 'Table-S2.png', 'image-4.png', 'image-5.png', 'image-5.png', 'Table-1.png',
 	]);
+});
+
+test('maps responsive figures and extended pages to saved files only, without requesting links', async () => {
+	const url = 'https://www.nature.com/articles/synthetic';
+	const document = plosDoc('<figure><b id="Fig6">Fig. 6</b><picture><source srcset="/six.webp 2x"><img src="/six.jpg"></picture></figure>' +
+		'<div id="Fig7" class="c-article-supplementary__item"><h3><a href="/articles/synthetic/figures/7" data-supp-info-image="/seven.jpg">More</a></h3></div>' +
+		'<figure id="Fig8"><img src="/missing.jpg"></figure>');
+	const input = ['---', 'source: ' + url + '#Fig6', '---', '[**6b**](#Fig6) [1a][ext] [More](/articles/synthetic/figures/7)',
+		'[Other](/other#Fig6) [Missing](#Fig8) `[code](#Fig6)`', '', '![Figure](/six.webp) ![Extended Data Fig. 1](/seven.jpg) ![8](/missing.jpg)',
+		'', '[ext]: #Fig7 "Detail"'].join('\r\n');
+	const calls = [];
+	const { report, markdown } = await localizeImages(input, { ...options('nature'), url, document }, {
+		download: async target => {
+			calls.push(target);
+			if (target.endsWith('/missing.jpg')) throw new Error('HTTP 404');
+			return image;
+		},
+	});
+	assert.deepEqual(calls, ['six.webp', 'seven.jpg', 'missing.jpg'].map(name => new URL('/' + name, url).href));
+	const [main, extended] = report.items;
+	assert.equal(path.basename(main.file), 'image-1.png');
+	assert.ok(markdown.includes(`[**6b**](<${main.relativePath}>) [1a](<${extended.relativePath}> "Detail") [More](<${extended.relativePath}>)`));
+	assert.ok(markdown.includes('[Other](/other#Fig6) [Missing](#Fig8) `[code](#Fig6)`'));
+	assert.ok(markdown.includes('source: ' + url + '#Fig6\r\n'));
+	assert.ok(markdown.endsWith('[ext]: #Fig7 "Detail"'));
+});
+
+test('reads legacy zero-padded image paths alongside sequential filenames', () => {
+	for (const file of ['image-001.webp', 'image-1.webp']) {
+		assert.deepEqual(imagePath('paper.assets-Ab12Cd/' + file), ['paper.assets-Ab12Cd', file]);
+	}
 });
 
 test('image quality limits PLOS requests and leaves identical Markdown names and captions in all modes', async () => {
@@ -97,6 +129,31 @@ test('publisher declarations select matching figures only, including after a ser
 	assert.deepEqual(imageDownloadCandidates(blob, pmc, { [blob]: { large: target.replace('/9a/', '/8b/') } }), [blob]);
 });
 
+test('Copernicus selects declared print, web and thumbnail PNGs in order and binds recovery to the article and label', () => {
+	const base = 'https://essd.copernicus.org/articles/15/1/2023/essd-15-1-2023';
+	const page = base + '.html', fig = base + '-f01', webOnly = base + '-f02', table = base + '-t01';
+	const doc = plosDoc('<a class="figure-link" href="' + fig + '-web.png"><img src="' + fig + '-thumb.png" ' +
+		'data-printversion="essd-15-1-2023-f01.png"></a>' +
+		'<a class="figure-link" href="' + webOnly + '-web.png"><img src="' + webOnly + '-thumb.png"></a>' +
+		'<a class="table-link" href="' + table + '.png"><img src="' + table + '-thumb.png"></a>');
+	const hints = JSON.parse(JSON.stringify(collectImageSources(doc, page)));
+	for (const [prefix, stem, variants] of [[fig, 'Fig-1', ['', '-web']], [webOnly, 'Fig-2', ['-web']], [table, 'Table-1', ['']]]) {
+		const small = prefix + '-thumb.png';
+		const expected = [...variants.map(size => prefix + size + '.png'), small];
+		assert.equal(imageFileStems([{ url: small }], page).get(small), stem);
+		for (const quality of ['hd', 'hd-original']) assert.deepEqual(imageDownloadCandidates(small, page, hints, quality), expected);
+		assert.deepEqual(imageDownloadCandidates(small, page, hints, 'standard'), [small]);
+		assert.deepEqual(imageDownloadCandidates(small, page, {}), [small]);
+		for (const url of expected) assert.equal(recoveryUrl(url, page, 'images/' + stem + '.png', false), url);
+	}
+	const small = fig + '-thumb.png';
+	for (const bad of [table, webOnly, fig.replace('/1/', '/2/'), fig.replace('essd.', 'other.')].map(s => s + '.png')
+		.concat(fig + '.png?signed=1')) {
+		assert.deepEqual(imageDownloadCandidates(small, page, { [small]: { large: bad, medium: bad } }), [small]);
+		assert.equal(recoveryUrl(bad, page, 'images/Fig-1.png', false), undefined);
+	}
+});
+
 test('the largest declared responsive variant and a same-figure TIFF are separate, optional downloads', async () => {
 	const page = 'https://onlinelibrary.wiley.com/doi/full/10.1002/test.23';
 	const small = 'https://onlinelibrary.wiley.com/cms/asset/a/test23-fig-0001-m.png';
@@ -147,7 +204,8 @@ test('PLOS upgrades only explicit links for the same publisher, paper and number
 test('PLOS embeds a declared PNG, keeps a separate TIFF once and preserves the two occurrences', async () => {
 	const calls = [];
 	const src = plosUrl('inline');
-	const reportAndText = await localizeImages(`![Fig 1](${src}) [![thumbnail](${src})](${plosUrl('medium')})`,
+	const input = `![Fig 1](${src}) [![thumbnail](${src})](${plosUrl('medium')} "Preview")\n\n[PNG](${plosUrl('large')}) [TIFF](${plosUrl('original')})`;
+	const reportAndText = await localizeImages(input,
 		{ ...options('plos'), url: plos, document: plosDoc() }, {
 			download: async (url, config) => { calls.push(url); return config.tiff ? tiff : image; },
 		});
@@ -162,7 +220,8 @@ test('PLOS embeds a declared PNG, keeps a separate TIFF once and preserves the t
 	assert.equal(path.basename(item.original.file), 'Fig-1.tif');
 	assert.deepEqual([item.width, item.height], [1, 1]);
 	assert.deepEqual(collectImages(markdown).map(i => i.url), [item.relativePath, item.relativePath]);
-	assert.ok(markdown.endsWith('](' + plosUrl('medium') + ')'));
+	assert.ok(markdown.includes(`[![thumbnail](<${item.relativePath}>)](<${item.relativePath}> "Preview")`));
+	assert.ok(markdown.endsWith(`[PNG](<${item.relativePath}>) [TIFF](<${item.original.relativePath}>)`));
 	assert.deepEqual(await readFile(item.file), png);
 	assert.deepEqual(await readFile(item.original.file), tiff.bytes);
 	assert.equal(imageAttachments(item).length, 2);
@@ -174,7 +233,8 @@ test('PLOS embeds a declared PNG, keeps a separate TIFF once and preserves the t
 test('PLOS falls back to declared medium or inline and reports failed or over-budget TIFFs separately', async () => {
 	for (const allowed of ['medium', 'inline']) {
 		const calls = [];
-		const { report } = await localizeImages('![A](' + plosUrl('inline') + ')', { ...options('plos-fallback'), url: plos, document: plosDoc() }, {
+		const input = `[![A](${plosUrl('inline')})][preview] [TIFF](${plosUrl('original')})\n\n[preview]: ${plosUrl('medium')}`;
+		const { report, markdown } = await localizeImages(input, { ...options('plos-fallback'), url: plos, document: plosDoc() }, {
 			limits: { ...assetLimits, maxTotalBytes: allowed === 'inline' ? png.length : assetLimits.maxTotalBytes },
 			download: async url => {
 				calls.push(url);
@@ -185,6 +245,9 @@ test('PLOS falls back to declared medium or inline and reports failed or over-bu
 		});
 		assert.deepEqual(calls, ['large', 'medium', allowed === 'medium' ? 'original' : 'inline'].map(plosUrl));
 		assert.equal(report.items[0].displaySize, allowed);
+		const file = report.items[0].relativePath;
+		const wrapper = allowed === 'medium' ? `(<${file}>)` : '[preview]';
+		assert.ok(markdown.startsWith(`[![A](<${file}>)]${wrapper} [TIFF](${plosUrl('original')})`));
 		assert.equal(report.originals.failed, 1);
 		assert.match(report.items[0].original.error, allowed === 'inline' ? /byte limit/ : /Invalid TIFF/);
 		assert.equal(report.status, 'complete');
@@ -273,7 +336,7 @@ test('deduplicates sources, writes real bytes, preserves surrounding text and li
 	assert.ok(result.markdown.includes("width='42'"));
 	const doc = parseHTML(`<html><body>${marked.parse(result.markdown)}</body></html>`).document;
 	assert.deepEqual([...doc.querySelectorAll('img')].map(img => img.getAttribute('src')), Array(3).fill(asset.relativePath));
-	assert.equal(doc.querySelector('a[href="' + url + '"]').textContent, 'ordinary');
+	assert.equal(doc.querySelector('a[href="' + asset.relativePath + '"]').textContent, 'ordinary');
 });
 
 test('retains failed URLs verbatim, limits unique images/bytes, and does not create directories when none succeed', async () => {

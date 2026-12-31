@@ -7,28 +7,29 @@ import { parse } from 'yaml';
 import { unzipSync } from 'fflate';
 import { checkPaper } from '../check-paper.mjs';
 import { bodyOnly } from '../../src/utils/markdown-images.mjs';
-import { canonicalUrl } from '../../src/utils/paper-identity.mjs';
+import { canonicalUrl, normalizeDoi } from '../../src/utils/paper-identity.mjs';
 import { checkIntegrity, imagePath, readInventory } from '../../src/utils/paper-integrity.mjs';
 
 export const sha256 = data => createHash('sha256').update(data).digest('hex');
 
-// Compare meaning, including link targets, formatting and order. Whitelist the
-// per-run folder only for actual image nodes. Preserve ordinary links and code.
+// Only normalize destinations that exactly match a saved asset. Publishers
+// sometimes wrap a figure in a link to that same image.
 export function articleSignature(markdown, files) {
 	const body = bodyOnly(markdown).trim().replaceAll('\r\n', '\n');
-	const images = new Map(files.filter(f => f.kind === 'display').map(f => [f.path, imagePath(f.path)[1]]));
+	const assets = new Map(files.map(f => [f.path, imagePath(f.path)[1]]));
+	const images = files.filter(f => f.kind === 'display').map(f => assets.get(f.path));
 	const links = [];
 	const tree = fromMarkdown(body);
 	function visit(node) {
-		if (node.type === 'image') {
-			assert.ok(images.has(node.url), 'Remote or untracked image in Markdown');
-			node.url = images.get(node.url);
-			links.push(node.url);
+		if (node.type === 'image' || node.type === 'link') {
+			if (node.type === 'image') assert.ok(assets.has(node.url), 'Remote or untracked image in Markdown');
+			if (assets.has(node.url)) node.url = assets.get(node.url);
+			if (node.type === 'image') links.push(node.url);
 		}
 		node.children?.forEach(visit);
 	}
 	visit(tree);
-	assert.deepEqual([...links].sort(), [...images.values()].sort(), 'Duplicate or unreferenced PLOS figure');
+	assert.deepEqual([...links].sort(), images.sort(), 'Duplicate or unreferenced figure');
 	assert.doesNotMatch(body, /figure-inline-download|article\/figure\/image\?|Click for larger image/i, 'PLOS viewer control in article');
 	const normalized = JSON.stringify(tree, (key, value) => key === 'position' ? undefined : value);
 	return {
@@ -42,15 +43,17 @@ export function articleSignature(markdown, files) {
 
 // checkPaper re-reads every file and validates the Markdown and asset hashes.
 // Also reject extra files which would otherwise be invisible to the inventory.
-export async function inspectSave(directory, { chrome = false, inventory } = {}) {
+export async function inspectSave(directory, { chrome = false, inventory, markers = [] } = {}) {
 	const check = inventory ?? await checkPaper(directory);
 	assert.ok(!check.changed && check.files.length && check.files.every(file => file.state === 'ok'),
 		'Missing or changed paper files: ' + [...check.missing, ...check.conflicts].join(', '));
 	const markdown = await readFile(join(directory, 'paper.md'), 'utf8');
-	const yaml = markdown.slice(0, markdown.length - bodyOnly(markdown).length).replace(/^---\r?$/gm, '');
+	const body = bodyOnly(markdown);
+	for (const marker of markers) assert.ok(body.includes(marker), 'Missing article text: ' + marker);
+	const yaml = markdown.slice(0, markdown.length - body.length).replace(/^---\r?$/gm, '');
 	const { created, ...metadata } = parse(yaml);
 	const { title, doi, published } = metadata;
-	const source = check.source;
+	const source = check.source ?? metadata.source;
 	assert.equal(canonicalUrl(metadata.source), canonicalUrl(source), 'Source URL does not match saved metadata');
 	assert.ok(title && doi && published, 'Missing title, DOI or publication date');
 	if (chrome) {
@@ -58,7 +61,8 @@ export async function inspectSave(directory, { chrome = false, inventory } = {})
 		assert.equal(archive.archiveStatus, 'complete');
 		assert.equal(archive.sourceVersion.value, sha256(markdown));
 		assert.equal(canonicalUrl(archive.sourceUrl), canonicalUrl(source));
-		for (const field of ['title', 'doi', 'published']) assert.equal(archive[field], metadata[field], 'Archive ' + field);
+		assert.equal(normalizeDoi(archive.doi), normalizeDoi(doi), 'Archive DOI');
+		for (const field of ['title', 'published']) assert.equal(archive[field], metadata[field], 'Archive ' + field);
 	}
 	const [folder] = imagePath(check.files[0].path);
 	const files = check.files.map(file => {
@@ -69,7 +73,7 @@ export async function inspectSave(directory, { chrome = false, inventory } = {})
 	}).sort((a, b) => a.name.localeCompare(b.name));
 	assert.deepEqual((await readdir(join(directory, folder))).sort(), files.map(f => f.name).sort(), 'Unexpected image files');
 	return {
-		identity: { ...metadata, source }, article: articleSignature(markdown, check.files),
+		identity: { ...metadata, source, doi: normalizeDoi(doi) }, article: articleSignature(markdown, check.files),
 		quality: check.quality, metrics: check.metrics, files,
 	};
 }
@@ -108,8 +112,15 @@ export async function verifyRecovery(files, responses) {
 	const json = name => JSON.parse(files.get(name).toString());
 	const inventory = await readInventory(json('checks.json').integrity, () => json('image-report.json'));
 	const markdown = files.get('paper.md').toString();
-	const missing = [inventory.files.find(f => f.kind === 'display').path,
-		inventory.files.findLast(f => f.kind === 'tiff').path].sort();
+	const removed = [inventory.files.find(f => f.kind === 'display')];
+	const original = inventory.files.findLast(f => f.kind === 'tiff');
+	if (original) removed.push(original);
+	const missing = removed.map(f => f.path).sort();
+	const recoverable = removed.filter(f => f.url).map(f => f.path).sort();
+	if ([...responses.keys()].some(url => new URL(url).hostname === 'journals.plos.org')) {
+		assert.equal(recoverable.length, 2, 'PLOS must support display and TIFF recovery');
+	}
+	const unavailable = missing.filter(path => !recoverable.includes(path));
 	const view = new Map([...files].filter(([name]) => !missing.includes(name)));
 	const requests = [];
 	const io = {
@@ -121,24 +132,42 @@ export async function verifyRecovery(files, responses) {
 		},
 	};
 	const before = await checkIntegrity(inventory, markdown, io);
-	assert.deepEqual(before.repairable.sort(), missing);
+	assert.deepEqual(before.missing.sort(), missing);
+	assert.deepEqual(before.repairable.sort(), recoverable);
 	assert.equal(requests.length, 0);
 	const repaired = await checkIntegrity(inventory, markdown, io, true);
-	assert.equal(repaired.status, 'pass');
-	assert.deepEqual(repaired.restored.sort(), missing);
+	assert.equal(repaired.status, unavailable.length ? 'attention' : 'pass');
+	assert.deepEqual(repaired.missing.sort(), unavailable);
+	assert.deepEqual(repaired.restored.sort(), recoverable);
 	assert.deepEqual((await checkIntegrity(inventory, markdown, io, true)).restored, []);
-	assert.equal(requests.length, missing.length, 'Repair fetched unrelated or duplicate assets');
-	return { restored: missing, requests: requests.length, repeatRequests: 0 };
+	assert.deepEqual(requests.sort(), removed.filter(f => f.url).map(f => f.url).sort(), 'Repair fetched unrelated or duplicate assets');
+	return { restored: recoverable, unavailable, requests: requests.length, repeatRequests: 0 };
 }
 
 // Independent expectations catch regressions shared by all save paths.
 export function verifySample(sample, result) {
 	const { article, files, metrics, identity, quality } = result;
-	assert.equal(identity.doi, sample.doi);
-	assert.equal(identity.source, sample.source);
+	assert.equal(normalizeDoi(identity.doi), normalizeDoi(sample.doi));
+	assert.equal(canonicalUrl(identity.source), canonicalUrl(sample.source));
 	assert.equal(quality, sample.quality);
-	const fixture = !!sample.expected;
-	const benchmark = sample.doi === '10.1371/journal.pone.0304215';
+	if (sample.expected) {
+		assert.deepEqual(files.map(f => f.name).sort(), [...sample.expected.keys()].sort(), 'Expected image files');
+		for (const f of files) assert.equal(f.sha256, sha256(sample.expected.get(f.name)), f.name);
+	}
+	for (const key of ['title', 'published', 'journal', 'author']) {
+		if (sample[key] !== undefined) assert.deepEqual(identity[key], sample[key], 'Expected ' + key);
+	}
+	if (sample.bodySha256) assert.equal(article.bodySha256, sample.bodySha256, 'Recorded article changed');
+	const benchmark = sample.id === 'plos' || normalizeDoi(sample.doi) === '10.1371/journal.pone.0304215';
+	const fixture = !sample.id && !!sample.expected && !benchmark;
+	if (sample.id && !benchmark) {
+		for (const [name, metric] of Object.entries(metrics)) {
+			assert.ok(['pass', 'unchecked'].includes(metric.state), name + ' did not pass source checks');
+		}
+		for (const name of ['localLinks', 'displays']) assert.equal(metrics[name].state, 'pass', name);
+		if (files.some(f => f.kind === 'tiff')) assert.equal(metrics.originals.state, 'pass');
+		return;
+	}
 	const fallback = fixture && quality === 'hd';
 	if (fixture || benchmark) {
 		const count = fixture ? 2 : 7;
@@ -165,7 +194,6 @@ export function verifySample(sample, result) {
 		// changing publication timestamps enter this snapshot.
 		assert.equal(article.bodySha256, '62813dfd89e37f8e94f04fb7e55c25e12310e26e1ab990486f0e9339e4510807',
 			'Synthetic article changed. Inspect paper.md before revising the snapshot.');
-		for (const f of files) assert.equal(f.sha256, sha256(sample.expected.get(f.name)), f.name);
 	} else if (benchmark && quality !== 'standard') {
 		for (const f of files.filter(f => f.kind === 'display')) assert.ok(f.width > 320, f.name + ' is a thumbnail');
 	}

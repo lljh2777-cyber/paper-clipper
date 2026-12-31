@@ -35,7 +35,7 @@ Paper_Vault/
   Papers/
     p-<DOI-or-URL-identifier>/
       <year> <shortened-original-title>.md
-      <original-attachment-directory>/image-001.webp
+      <original-attachment-directory>/image-1.webp
       paper.json
   .paper-clipper/
     runs/run-*/report.json

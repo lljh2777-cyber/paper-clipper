@@ -5,9 +5,9 @@ import https from 'node:https';
 import { BlockList, isIP } from 'node:net';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { indexMarkdown, imageEdits, applyEdits } from '../src/utils/markdown-images.mjs';
+import { indexMarkdown, imageDestinations, localizeMarkdownImages } from '../src/utils/markdown-images.mjs';
 import { parseFragment } from 'parse5';
-import { collectImageSources, defaultImageQuality, isImageQuality } from '../src/utils/image-sources.mjs';
+import { collectImageSources, figureLinksForImages, defaultImageQuality, isImageQuality } from '../src/utils/image-sources.mjs';
 import { imageLimits, imageTimeout, retryDelays, isRetryableImageStatus, isDisplayMime, imageExtension,
 	imageJobs, selectDisplayImage, displayDetails } from '../src/utils/image-policy.mjs';
 export { imageExtension };
@@ -162,17 +162,18 @@ export function parseImageQuality(values) {
 
 export async function localizeImages(markdown, { output, url, timeout = assetLimits.timeout, document, imageQuality = defaultImageQuality, imageSources = document ? collectImageSources(document, url) : {} }, { download = fetchImage, limits = assetLimits } = {}) {
 	if (!isImageQuality(imageQuality)) throw new Error('Unknown image quality.');
-	const images = collectImages(markdown);
+	const index = indexMarkdown(markdown, htmlImages);
+	const { images } = index;
 	const invalid = new Map();
 	for (const image of images) {
 		try { image.url = imageUrl(image.url, url).href; }
 		catch (cause) { invalid.set(image.url, cause); }
 	}
-	// Preserve the CLI's three-digit fallback names for unlabelled images.
-	const jobs = imageJobs(images, url, imageSources, imageQuality, 3);
+	const figureLinks = document ? figureLinksForImages(document, url, images, imageSources) : {};
+	const jobs = imageJobs(images, url, imageSources, imageQuality);
 	const records = [];
 	const report = { requested: true, quality: imageQuality, status: 'complete', occurrences: images.length, downloaded: 0, failed: 0, bytes: 0, items: [] };
-	const destinations = new Map();
+	const destinations = imageDestinations();
 	let directory;
 	const store = async (stem, extension, result) => {
 		if (!directory) {
@@ -207,7 +208,7 @@ export async function localizeImages(markdown, { output, url, timeout = assetLim
 			Object.assign(item, await store(stem, result.extension, result),
 				{ finalUrl: result.finalUrl ?? result.selectedUrl }, displayDetails(result));
 			records.push(await imageRecord(url, item.relativePath, result.selectedUrl, result.bytes, item));
-			destinations.set(key, item.relativePath);
+			destinations.addDisplay(job, result, item.relativePath);
 			report.downloaded++;
 		} catch (cause) {
 			item.error = cause.message;
@@ -226,6 +227,7 @@ export async function localizeImages(markdown, { output, url, timeout = assetLim
 			const result = await retrieve(source, true);
 			item.original = { source, ...await store(stem, result.extension, result) };
 			records.push(await imageRecord(url, item.original.relativePath, source, result.bytes));
+			if (item.relativePath) destinations.files.set(source, item.original.relativePath);
 			originals.downloaded++;
 			originals.bytes += item.original.bytes;
 		} catch (cause) {
@@ -234,7 +236,7 @@ export async function localizeImages(markdown, { output, url, timeout = assetLim
 			if (item.relativePath) records.push(await imageRecord(url, item.relativePath.replace(/\.[^.]+$/, '.tif'), source));
 		}
 	}
-	markdown = applyEdits(markdown, imageEdits(images, destinations));
+	markdown = localizeMarkdownImages(markdown, url, index, destinations, figureLinks);
 	if (report.failed) report.status = 'partial';
 	return { markdown, report, records };
 }

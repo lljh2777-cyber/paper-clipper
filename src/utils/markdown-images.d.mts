@@ -10,3 +10,11 @@ export function indexMarkdown(markdown: string): {
 };
 export function imageEdits(images: ImageOccurrence[], destinations: Map<string, string>): MarkdownEdit[];
 export function applyEdits(markdown: string, edits: MarkdownEdit[]): string;
+export function imageDestinations(): {
+	files: Map<string, string>;
+	selected: Map<string, string>;
+	plosPreviews: Map<string, string>;
+	addDisplay(job: { url: string; plos?: { medium?: string } }, image: { selectedUrl: string; displaySize?: string }, file: string): void;
+};
+export function localizeMarkdownImages(markdown: string, source: string, index: ReturnType<typeof indexMarkdown>,
+	destinations: ReturnType<typeof imageDestinations>, figureLinks?: Record<string, string>): string;

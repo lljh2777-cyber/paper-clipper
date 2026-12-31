@@ -16,6 +16,6 @@ export type DisplayImage = ImageData & {
 	selection: 'preferred' | 'original-fallback' | 'medium-fallback' | 'original';
 	displaySize?: string;
 };
-export function imageJobs(images: ImageOccurrence[], source: string, sources: ImageSources, quality: ImageQuality, numberWidth?: number): ImageJob[];
+export function imageJobs(images: ImageOccurrence[], source: string, sources: ImageSources, quality: ImageQuality): ImageJob[];
 export function selectDisplayImage(job: ImageJob, retrieve: (url: string) => Promise<ImageData>, signal?: AbortSignal): Promise<DisplayImage>;
 export function displayDetails(image: DisplayImage): Pick<DisplayImage, 'selection' | 'displaySize'> & ReturnType<typeof dimensions>;

@@ -46,13 +46,13 @@ export function dimensions(bytes) {
 
 // Inputs have already passed each transport's URL checks. Plan in document
 // order so parallel completion, retries and repeated references cannot rename files.
-export function imageJobs(images, source, sources, quality, numberWidth = 1) {
+export function imageJobs(images, source, sources, quality) {
 	const stems = imageFileStems(images, source);
 	const grouped = new Map();
 	for (const { url } of images) grouped.set(url, (grouped.get(url) ?? 0) + 1);
 	return Array.from(grouped, ([url, occurrences], index) => ({
 		url, occurrences, index,
-		stem: stems.get(url) ?? 'image-' + String(index + 1).padStart(numberWidth, '0'),
+		stem: stems.get(url) ?? 'image-' + (index + 1),
 		...imageDownloadPlan(url, source, sources, quality),
 	}));
 }

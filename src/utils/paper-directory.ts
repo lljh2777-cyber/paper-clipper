@@ -75,14 +75,17 @@ export function paperIdentity(meta: { name?: string | null; property?: string | 
 	} catch { /* A missing source URL does not justify inferring a DOI. */ }
 	const dois = [...new Set(candidates.map(normalizeDoi).filter((value): value is string => !!value))];
 	if (dois.length > 1) throw new PaperDirectoryError('identity');
-	const dates = [meta.find(tag => tag.name?.toLowerCase() === 'citation_publication_date')?.content,
-		properties.find(property => property.name.toLowerCase() === 'published')?.value, published];
+	// The issue month can differ from the full online date in the saved note.
+	const dates = [properties.find(property => property.name.toLowerCase() === 'published')?.value,
+		meta.find(tag => tag.name?.toLowerCase() === 'citation_publication_date')?.content, published];
+	let fallback: string | null = null;
 	for (const date of dates) {
 		if (typeof date !== 'string') continue;
-		const value = publicationDay(date) ?? (/^\d{4}(?:$|[-/T\s])/.test(date.trim()) ? date.trim() : null);
+		const value = publicationDay(date);
 		if (value) return { doi: dois[0] ?? null, published: value };
+		if (/^\d{4}(?:$|[-/T\s])/.test(date.trim())) fallback ??= date.trim();
 	}
-	return { doi: dois[0] ?? null, published: null };
+	return { doi: dois[0] ?? null, published: fallback };
 }
 
 // Only immediate archive metadata is inspected. Never read notes/translations or

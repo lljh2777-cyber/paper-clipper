@@ -7,7 +7,8 @@ npm run test:paper-parity
 ```
 
 This builds the CLI and the Chrome development extension, checks the
-comparator, then saves a synthetic PLOS article in three image modes.
+comparator, then saves a synthetic PLOS article in three image modes and
+ten other layouts with the default image policy.
 The GitHub Actions Paper Core workflow runs the same checks after its builds.
 The only HTTP server used for capture is the one-use Skill receiver on
 loopback. Synthetic cases use local resources and need no account or real
@@ -25,6 +26,73 @@ editor and save page. The popup writes a folder and the side panel writes a ZIP.
 All paths use `scripts/in-app-paper.json`. The extension runs in jsdom with
 simulated Chrome APIs, a fresh directory picker and recorded image responses.
 The existing Chromium tests cover native browser integration separately.
+
+The other fixtures cover Springer Nature, Frontiers, F1000Research,
+Copernicus, JMIR, The R Journal, Oxford Academic, PMC, Cell and Wiley.
+They use synthetic paragraphs and locally packaged PNGs. Each declares
+the expected title, authors, publication date, journal, text fragments,
+requested image URLs, filenames and bytes independently of the converter.
+
+## Replay a local collection
+
+Keep real snapshots under the ignored `output/` directory. With current builds run
+
+```sh
+node scripts/test-paper-parity.mjs --corpus output/publisher-corpus
+```
+
+For a clean build use `npm run test:paper-parity -- --corpus output/publisher-corpus`.
+The collection is private to the local checkout. CI uses only synthetic data.
+One failed paper sets a nonzero exit status while the remaining cases continue.
+
+The local collection was checked against these open-access articles.
+Cell and Science Advances use the PMC versions. The last column counts
+display images, including a graphical abstract and a table rendered as an image.
+
+| Publication | Article | Images |
+| --- | --- | ---: |
+| PLOS ONE | [10.1371/journal.pone.0304215](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0304215) | 7 + 7 TIFFs |
+| Journal of Hematology & Oncology | [10.1186/s13045-021-01131-0](https://link.springer.com/article/10.1186/s13045-021-01131-0) | 7 |
+| Frontiers in Genetics | [10.3389/fgene.2022.1068075](https://www.frontiersin.org/journals/genetics/articles/10.3389/fgene.2022.1068075/full) | 8 |
+| Cell | [10.1016/j.cell.2022.05.013](https://pmc.ncbi.nlm.nih.gov/articles/PMC9380471/) | 8 |
+| Science Advances | [10.1126/sciadv.aed3414](https://pmc.ncbi.nlm.nih.gov/articles/PMC13557097/) | 5 |
+| Plant Physiology | [10.1093/plphys/kiag317](https://academic.oup.com/plphys/article/202/1/kiag317/8694752) | 6 |
+| Earth System Science Data | [10.5194/essd-15-1093-2023](https://essd.copernicus.org/articles/15/1093/2023/essd-15-1093-2023.html) | 11 |
+| F1000Research | [10.12688/f1000research.27140.2](https://f1000research.com/articles/9-1373/v2) | 4 |
+
+To add a paper, put its UTF-8 snapshot in `<id>/paper.html` and the
+verified original bytes in `<id>/<name>` next to it. In the collection
+root, `manifest.json` looks like this (replace the example hashes).
+
+```json
+{
+  "schemaVersion": 1,
+  "cases": [{
+    "id": "example",
+    "publisher": "Example Press",
+    "source": "https://example.org/paper",
+    "doi": "10.1234/paper",
+    "title": "Survey design",
+    "published": "2024-05-02",
+    "htmlSha256": "sha256 of paper.html",
+    "bodySha256": "reviewed article.bodySha256 from report.json",
+    "images": [{
+      "url": "https://example.org/fig1.png",
+      "name": "Fig-1.png",
+      "type": "image/png",
+      "sha256": "sha256 of Fig-1.png"
+    }]
+  }]
+}
+```
+
+Use unique IDs and DOIs. Include one entry for every expected response,
+including TIFFs. Review the first output against the source before pinning
+the optional `bodySha256`. Subsequent runs check this hash even if all save
+routes change together. Use only trusted captures, remove private query
+parameters consistently from the snapshot and manifest, and never commit
+session data. Reuse saved files. Stop acquisition on a challenge or rate limit.
+The runner has no online fallback.
 
 ## Replay an actual PLOS paper
 
@@ -69,9 +137,10 @@ the saved files in that run. Keep real captures and generated reports local.
 - Check each file against its save inventory and compare names, SHA-256,
   byte counts, dimensions, resolution choices and ZIP entries. Ignore the
   per-save archive ID and timestamp in `translation.json`.
-- For `hd-original`, withhold one PNG and one TIFF in a separate in-memory
-  copy. The repair must recover both byte-for-byte and make no further
-  requests on a second pass.
+- For `hd-original`, withhold a display image and a TIFF if present in a
+  separate in-memory copy. Repair must recover eligible files byte-for-byte
+  and make no further requests on a second pass. Missing files without an
+  approved recovery URL must remain listed as unavailable without any request.
 
 The synthetic article has a reviewed body hash to detect a shared regression
 even when every route changes together. Inspect the generated Markdown and

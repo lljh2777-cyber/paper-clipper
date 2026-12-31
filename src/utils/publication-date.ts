@@ -12,6 +12,12 @@ export function publicationDay(value: string | null | undefined): string | null 
 	const numeric = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.exec(text)
 		?? /^(\d{4})年\s*(\d{1,2})月\s*(\d{1,2})日$/.exec(text);
 	if (numeric) return calendarDay(numeric[1], Number(numeric[2]), Number(numeric[3]));
+	const pmc = /^(\d{4})\s+([a-z]{3,9})\s+(\d{1,2})$/i.exec(text);
+	if (pmc) {
+		const month = months.findIndex(name => name.slice(0, 3).toLowerCase() === pmc[2].toLowerCase() ||
+			name.toLowerCase() === pmc[2].toLowerCase()) + 1;
+		return calendarDay(pmc[1], month, Number(pmc[3]));
+	}
 	const english = /^([a-z]+)\s+(\d{1,2}),\s*(\d{4})$/i.exec(text);
 	if (!english) return null;
 	const month = months.findIndex(name => name.toLowerCase() === english[1].toLowerCase()) + 1;

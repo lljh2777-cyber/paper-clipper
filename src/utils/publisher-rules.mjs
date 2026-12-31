@@ -49,6 +49,32 @@ export function springerCaptionForCheck(paragraph, refMap = new Map()) {
 	return copy;
 }
 
+// Copernicus renders main section titles as mobile accordion controls and
+// uses real h2 elements for the first level of subsections.
+function copernicusSection(header) {
+	const title = header.querySelector('.h1');
+	title.querySelector('.triangleWrapper')?.remove();
+	const heading = (node, level) => {
+		const result = node.ownerDocument.createElement('h' + level);
+		if (node.id) result.id = node.id;
+		result.append(...node.childNodes);
+		return result;
+	};
+	for (const sub of header.parentElement.querySelectorAll('h2, h3, h4, h5')) {
+		sub.replaceWith(heading(sub, Number(sub.tagName[1]) + 1));
+	}
+	header.replaceWith(heading(title, 2));
+}
+
+function copernicusFigure(link) {
+	const box = link.parentElement;
+	const img = link.querySelector('img');
+	const label = box.querySelector('.caption-number')?.textContent.trim().replace(/\s+/g, ' ');
+	if (label && (!img.getAttribute('alt') || /^https?:\/\//.test(img.getAttribute('alt')))) img.setAttribute('alt', label);
+	link.replaceWith(img);
+	for (const controls of box.querySelectorAll(':scope > .downloads')) controls.remove();
+}
+
 // Run the same rules on browser DOM and linkedom. Lazily clone only on the
 // first change: source checks and HD/original selection need the untouched page.
 export function normalizePublisherMarkup(source, url, { inPlace = false, only } = {}) {
@@ -85,6 +111,9 @@ export function normalizePublisherMarkup(source, url, { inPlace = false, only } 
 			target.replaceChildren(math);
 		};
 	});
+	let host;
+	try { host = new URL(url).hostname; } catch { /* Math can also be normalized without a URL. */ }
+	const frontiers = /(^|\.)frontiersin\.org$/.test(host);
 	apply('mathML', 'math', math => {
 		if (math.closest('pre, code, script, style, textarea') || math.hasAttribute('data-latex') ||
 			math.hasAttribute('alttext') || math.hasAttribute('data-math') ||
@@ -96,7 +125,10 @@ export function normalizePublisherMarkup(source, url, { inPlace = false, only } 
 		// The existing converter emits unsupported \\hdots for U+22EF. Keep the
 		// original MathML and supply equivalent TeX only when every alias is accounted for.
 		// Pre-convert nested tables before HTML cleanup can flatten their structure.
-		const latex = MathMLToLaTeX.convert(math.outerHTML);
+		// Frontiers uses nonbreaking spaces in mtext. Browser HTML serializers
+		// emit a named entity that the XML converter reads as literal TeX.
+		const xml = math.outerHTML;
+		const latex = MathMLToLaTeX.convert(frontiers ? xml.replaceAll('&nbsp;', '&#160;') : xml);
 		const aliases = [...latex.matchAll(/\\hdots(?![a-zA-Z])/g)];
 		if (aliases.length !== dots.length) return;
 		if (dots.length) count('mathMLEllipses');
@@ -104,9 +136,22 @@ export function normalizePublisherMarkup(source, url, { inPlace = false, only } 
 		return target => target.setAttribute('data-latex', latex.replace(/\\hdots(?![a-zA-Z])/g, '\\cdots'));
 	});
 
-	let host;
-	try { host = new URL(url).hostname; } catch { /* Math can also be normalized without a URL. */ }
-	const frontiers = /(^|\.)frontiersin\.org$/.test(host);
+	if (/^[a-z][a-z0-9-]*\.copernicus\.org$/.test(host)) {
+		apply('publisherSections', '.article > .sec > .header-element', header => {
+			if (header.querySelector('.h1')?.textContent.trim()) return copernicusSection;
+		});
+		apply('publisherFigures', '.article .fig > a.figure-link, .article .table-wrap > a.table-link', link => {
+			if (!link.textContent.trim() && link.querySelectorAll('img').length === 1) return copernicusFigure;
+		});
+		apply('publisherNavigation', '.article > .header-block', header => {
+			const copies = [...header.querySelectorAll('.citation-header')];
+			if (copies.length > 1 && copies.every(node => node.textContent.trim() === copies[0].textContent.trim())) {
+				return target => target.replaceWith(target.querySelector('.citation-header'));
+			}
+		});
+		apply('publisherNavigation', '#page_colum_left_container .old-articleNavigation, #page_colum_left_container .articleNavigation',
+			() => target => target.remove());
+	}
 	const plos = host === 'journals.plos.org';
 	if (plos || frontiers) {
 		const targets = plos ? plosReferenceTargets(document) : null;
@@ -123,9 +168,53 @@ export function normalizePublisherMarkup(source, url, { inPlace = false, only } 
 		});
 	}
 	if (frontiers) {
+		// Keep the publication history together. Isolated short dates can
+		// otherwise be mistaken for navigation during article extraction.
+		apply('publisherNavigation', '.Summary > .Summary__dates', dates => {
+			const rows = [...dates.children];
+			if (!rows.length || !rows.every(row => row.children.length === 2 && row.firstElementChild.matches('p.h5') &&
+				row.lastElementChild.matches('p') && !row.querySelector('p > *'))) return;
+			const entries = rows.map(row => row.firstElementChild.textContent.trim() + ': ' + row.lastElementChild.textContent.trim());
+			return target => {
+				const paragraph = document.createElement('p');
+				paragraph.textContent = entries.join(' · ');
+				target.replaceWith(paragraph);
+			};
+		});
+		// A browser capture may already have unwrapped the Crossmark button.
+		apply('publisherFigures', 'img.CrossmarkUpdates__img', () => target => {
+			const button = target.closest('button.CrossmarkUpdates');
+			const label = target.nextElementSibling;
+			if (!button && label?.tagName === 'P' && label.textContent.trim() === 'Check for updates') label.remove();
+			(button ?? target).remove();
+		});
 		apply('publisherFigures', '.ArticleFigure button.ArticleFigure__figureButton', button => {
 			if (button.querySelector('figure')) return target => target.replaceWith(...target.childNodes);
 		});
+	}
+	if (host === 'link.springer.com') {
+		// Prefer the declared PNG/JPEG over the same picture transcoded to WebP.
+		apply('publisherFigures', 'figure picture source[type="image/webp"]', node => {
+			const src = node.closest('picture')?.querySelector('img')?.getAttribute('src');
+			if (src && /^(?:https:)?\/\/media\.springernature\.com\/[^?#]+\.(?:png|jpe?g)$/i.test(src) &&
+				node.getAttribute('srcset') === src + '?as=webp') return target => target.replaceWith(...target.childNodes);
+		});
+	}
+	if (host === 'link.springer.com' || host === 'f1000research.com') {
+		const title = document.querySelector('head meta[name="citation_title"]')?.getAttribute('content')?.trim();
+		if (title) {
+			// Search previews can be truncated or include a journal suffix.
+			apply('publisherTitle', 'head title, head meta[property="og:title"]', node => {
+				const preview = (node.getAttribute('content') ?? node.textContent).trim();
+				const prefix = preview.split(/\.{3}|…/)[0].trim();
+				if (!preview.startsWith(title + ' - ') && !preview.startsWith(title + ' | ') &&
+					!(prefix && prefix !== preview && title.startsWith(prefix))) return;
+				return target => {
+					if (target.tagName === 'TITLE') target.textContent = title;
+					else target.setAttribute('content', title);
+				};
+			});
+		}
 	}
 	return { document, normalizations, mathMLCount };
 }

@@ -142,8 +142,8 @@ and select `dist_firefox/manifest.json`. The Xcode project under `xcode/` is the
 
 Run `npm run test:paper-parity` to rebuild the CLI and Chrome development
 extension and compare saved articles and images with the Skill. The
-[regression guide](docs/paper-parity.md) covers the offline cases and
-how to replay a local PLOS capture.
+[regression guide](docs/paper-parity.md) covers the offline publisher fixtures,
+local multi-publisher corpora and single-paper PLOS replay.
 
 ```
 npm test

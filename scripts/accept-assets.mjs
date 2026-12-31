@@ -7,32 +7,46 @@ import { auditSource, compareReference, markdownMetrics } from './accept-papers.
 import { clipPaper, parseOptions as paperOptions } from './clip-paper.mjs';
 import { clip, parseOptions as clipOptions } from './clip.mjs';
 import { collectImages, imageAttachments, imageExtension } from './paper-assets.mjs';
+import { parseHTML } from 'linkedom';
+import { collectImageSources, figureLinksForImages, imageDownloadPlan } from '../src/utils/image-sources.mjs';
+import { indexMarkdown, imageDestinations, localizeMarkdownImages } from '../src/utils/markdown-images.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const escapeHtml = text => text.replace(/[&<>"']/g, value => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[value]);
 
-function withoutImages(markdown, images) {
-	for (const image of [...images].sort((a, b) => b.start - a.start)) markdown = markdown.slice(0, image.start) + '[IMAGE]' + markdown.slice(image.end);
-	return markdown;
+// Rebuild the allowed edits from the original snapshot and successful assets.
+// An arbitrary URL substitution, label change or prose edit still fails the audit.
+function expectedMarkdown(original, images, assets, url, document) {
+	const sources = document ? collectImageSources(document, url) : {};
+	const figureLinks = document ? figureLinksForImages(document, url, images, sources) : {};
+	const destinations = imageDestinations();
+	for (const item of assets.items) {
+		if (item.status !== 'downloaded') continue;
+		const plan = imageDownloadPlan(item.source, url, sources, assets.quality);
+		const selectedUrl = item.selection === 'preferred' ? plan.candidates[0] :
+			item.selection === 'medium-fallback' ? plan.plos?.medium : item.source;
+		destinations.addDisplay({ url: item.source, plos: plan.plos }, { selectedUrl, displaySize: item.displaySize }, item.relativePath);
+		if (item.original?.status === 'downloaded') destinations.files.set(item.original.source, item.original.relativePath);
+	}
+	return localizeMarkdownImages(original, url, { ...indexMarkdown(original), images }, destinations, figureLinks);
 }
 
-export async function auditLocalizedMarkdown(original, markdown, assets, output, url) {
+export async function auditLocalizedMarkdown(original, markdown, assets, output, url, document) {
 	const before = collectImages(original);
 	const after = collectImages(markdown);
 	const errors = [];
 	if (before.length !== after.length) errors.push('Image occurrence count changed.');
-	// HTML srcset removal is expected; all other text outside image replacements must match.
-	const originalWithoutSrcset = before.filter(image => image.remove).reduceRight((text, image) =>
-		text.slice(0, image.remove.start) + text.slice(image.remove.end), original);
-	if (withoutImages(originalWithoutSrcset, collectImages(originalWithoutSrcset)) !== withoutImages(markdown, after)) errors.push('Text outside images changed.');
+	const normalized = [];
 	for (const [index, image] of before.entries()) {
 		let source;
 		try { const parsed = new URL(image.url, url); parsed.hash = ''; source = parsed.href; } catch { source = image.url; }
+		normalized.push({ ...image, url: source });
 		const item = assets.items.find(item => item.source === source);
 		if (!item) { errors.push(`Image ${index + 1} has no report entry.`); continue; }
 		if (after[index]?.url !== (item.status === 'downloaded' ? item.relativePath : image.url)) errors.push(`Image ${index + 1} destination mismatch.`);
 		if (image.format === 'markdown' && (image.alt !== after[index]?.alt || image.title !== after[index]?.title)) errors.push(`Image ${index + 1} label/title changed.`);
 	}
+	if (expectedMarkdown(original, normalized, assets, url, document) !== markdown) errors.push('Text or links outside expected image edits changed.');
 	for (const item of assets.items.filter(item => item.status === 'downloaded')) {
 		try {
 			for (const { asset, tiff } of imageAttachments(item)) {
@@ -102,9 +116,11 @@ export async function runAssetAcceptance(manifest, outputDir) {
 				if (result.exitCode || !details.outputWritten || !details.assets) throw new Error('Paper conversion or asset phase did not complete.');
 				item.markdown = details.output;
 				item.assets = details.assets;
-				const original = await readFile(details.attempts.findLast(attempt => attempt.quality?.passed).markdown, 'utf8');
+				const accepted = details.attempts.findLast(attempt => attempt.quality?.passed);
+				const original = await readFile(accepted.markdown, 'utf8');
 				const markdown = await readFile(item.markdown, 'utf8');
-				item.preservation = await auditLocalizedMarkdown(original, markdown, item.assets, item.markdown, spec.url);
+				item.preservation = await auditLocalizedMarkdown(original, markdown, item.assets, item.markdown,
+					accepted.contentUrl ?? spec.url, parseHTML(html).document);
 				item.errors.push(...item.preservation.errors);
 				item.sourceChecks = auditSource(html, original, spec.url, spec.sourceChecks);
 				for (const check of item.sourceChecks) if (!check.passed) item.errors.push(`Source check failed: ${check.kind}.`);

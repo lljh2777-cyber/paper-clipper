@@ -64,3 +64,53 @@ export function applyEdits(markdown, edits) {
 	}
 	return markdown;
 }
+
+// Only completed downloads can supply a local destination. Keep alternate
+// resolutions separate so they never override an explicitly embedded file.
+export function imageDestinations() {
+	const files = new Map(), selected = new Map(), plosPreviews = new Map();
+	return {
+		files, selected, plosPreviews,
+		addDisplay({ url, plos }, { selectedUrl, displaySize }, file) {
+			files.set(url, file);
+			if (selectedUrl !== url) selected.set(selectedUrl, file);
+			if (plos?.medium && displaySize && displaySize !== 'inline') plosPreviews.set(url, plos.medium);
+		},
+	};
+}
+
+export function localizeMarkdownImages(markdown, source, index, { files, selected, plosPreviews }, figureLinks = {}) {
+	const { frontmatter, nodes, definitions, images } = index;
+	const escape = text => text.replace(/[\\[\]"]/g, '\\$&').replace(/\r?\n/g, ' ');
+	const edits = imageEdits(images, files);
+	for (const node of nodes) {
+		if (node.type !== 'link' && node.type !== 'linkReference') continue;
+		const definition = node.type === 'link' ? node : definitions.get(node.identifier);
+		if (!definition || !node.children.length || node.position?.start.offset === undefined || node.position.end.offset === undefined) continue;
+		const start = frontmatter.length + node.position.start.offset, end = frontmatter.length + node.position.end.offset;
+		let href;
+		try { href = new URL(definition.url, source).href; } catch { continue; }
+		const embedded = images.find(image => image.start >= start && image.end <= end);
+		if (embedded) {
+			// PLOS wraps the inline figure in a link to a smaller remote preview.
+			// Only edit that wrapper's destination, keeping the image edit separate.
+			const preview = plosPreviews.get(embedded.url);
+			if (preview === href && node.children.length === 1 && embedded.start === start + 1) {
+				const title = definition.title ? ` "${escape(definition.title)}"` : '';
+				edits.push({ start: embedded.end, end, replacement: `](<${files.get(embedded.url)}>${title})` });
+			}
+			continue;
+		}
+		const target = Object.prototype.hasOwnProperty.call(figureLinks, href) ? figureLinks[href] : href;
+		let url;
+		try { url = new URL(target, source); } catch { continue; }
+		url.hash = '';
+		const destination = files.get(url.href) ?? selected.get(url.href);
+		if (!destination) continue;
+		const first = node.children[0].position?.start.offset, last = node.children[node.children.length - 1].position?.end.offset;
+		if (first === undefined || last === undefined) continue;
+		const label = markdown.slice(frontmatter.length + first, frontmatter.length + last);
+		edits.push({ start, end, replacement: `[${label}](<${destination}>${definition.title ? ` "${escape(definition.title)}"` : ''})` });
+	}
+	return applyEdits(markdown, edits);
+}

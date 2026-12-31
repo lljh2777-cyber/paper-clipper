@@ -203,6 +203,19 @@ function preparePlosReferences(document: Document, url: string): void {
 }
 
 function preparePmc(document: Document): void {
+	// HTML parsers in browsers insert an implicit colgroup. Linkedom keeps
+	// bare columns, which otherwise changes the HTML of merged-cell tables.
+	for (const column of Array.from(document.querySelectorAll('article table > col'))) {
+		if (column.parentElement?.tagName !== 'TABLE') continue;
+		const group = document.createElement('colgroup');
+		column.before(group);
+		group.append(column);
+		while (group.nextElementSibling?.tagName === 'COL') {
+			const next = group.nextElementSibling;
+			while (group.nextSibling !== next) group.append(group.nextSibling!);
+			group.append(next);
+		}
+	}
 	// Only remove the header byline when every displayed name is already in
 	// citation metadata. Do not remove affiliations, author notes or body prose.
 	const normalize = (value: string) => value.normalize('NFKC').replace(/\s+/g, ' ').trim();
@@ -364,7 +377,7 @@ export function prepareDocumentForExtraction(source: Document, url: string): Doc
 		return prepared;
 	}
 	if (hostname === 'pmc.ncbi.nlm.nih.gov') {
-		if (!document.querySelector('article .front-matter .ameta > .cg, article figure.fig .obj_head')) return document;
+		if (!document.querySelector('article .front-matter .ameta > .cg, article figure.fig .obj_head, article table > col')) return document;
 		const prepared = editable();
 		preparePmc(prepared);
 		return prepared;
