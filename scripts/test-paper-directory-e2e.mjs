@@ -27,14 +27,17 @@ try {
 	}));
 	const png = await readFile(new URL('../src/icons/icon128.png', import.meta.url));
 	const smallImage = 'https://media.springernature.com/lw685/springer-static/image/art%3A10.1234%2Ftest/MediaObjects/Fig1.png';
+	const fullImage = smallImage.replace('/lw685/', '/full/');
+	const waitForImage = () => context.waitForEvent('request', request => request.url() === fullImage);
 	let imageGate;
 	await context.route('https://raw.githubusercontent.com/**', route => route.fulfill({ contentType: 'application/json', body: '{}' }));
 	await context.route('https://paper.example.org/**', route => route.fulfill({ contentType: 'text/html', body: '<html><head><title>Synthetic paper</title><meta name="citation_doi" content="10.1234/example"><meta name="citation_publication_date" content="2025-01-02"></head><body><article><h1>Synthetic paper</h1><p>' + 'Synthetic paper body. '.repeat(100) + '</p></article></body></html>' }));
 	await context.route('https://images.example.org/**', route => route.fulfill({ contentType: 'image/png', body: png }));
 	await context.route(smallImage, route => route.fulfill({ contentType: 'image/png', body: thumbnail }));
-	await context.route(smallImage.replace('/lw685/', '/full/'), async route => {
+	await context.route(fullImage, async route => {
 		if (imageGate) await imageGate;
-		await route.fulfill({ contentType: 'image/png', body: png });
+		// Both focus tests need an in-flight request, even after the popup has saved this figure.
+		await route.fulfill({ contentType: 'image/png', headers: { 'Cache-Control': 'no-store' }, body: png });
 	});
 	const origin = `chrome-extension://${new URL(worker.url()).hostname}`;
 	await worker.evaluate(() => chrome.storage.local.set({ language: 'zh_CN' }));
@@ -75,7 +78,7 @@ try {
 	assert.equal(await saveButton.getAttribute('title'), folderAction);
 	let releasePopupImage;
 	imageGate = new Promise(resolve => { releasePopupImage = resolve; });
-	const popupSave = await openSavePage(context, () => saveButton.click());
+	const [, popupSave] = await Promise.all([waitForImage(), openSavePage(context, () => saveButton.click())]);
 	popupSave.page.on('pageerror', error => errors.push(error.message));
 	await popupSave.page.locator('#save-status').filter({ hasText: '正在下载图片' }).waitFor();
 	assert.equal(await popupSave.page.evaluate(async () => (await chrome.tabs.getCurrent()).active), false);
@@ -317,7 +320,7 @@ try {
 	}, { title, rootName });
 	let releaseImage;
 	imageGate = new Promise(resolve => { releaseImage = resolve; });
-	let save = await openSave('Embedded edited title');
+	let [, save] = await Promise.all([waitForImage(), openSave('Embedded edited title')]);
 	const savedUrl = save.page.url();
 	await save.page.locator('#save-status').filter({ hasText: '正在下载图片' }).waitFor();
 	assert.equal(await activeId(), articleId);
