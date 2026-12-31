@@ -23,6 +23,7 @@ the document can remain in the snapshot.
 | Chrome extension storage on this device | Up to 1,000 recent clipper actions. An action record can include its time, URL, title, vault and note path. Queue pairing credentials are stored locally. Highlights and page URLs saved by older versions can remain on this device. Chrome no longer checks for them on page visits. |
 | Chrome sync storage | Preferences, templates, vault names, property definitions and action counts. Chrome can sync these through your browser account if extension sync is enabled. Text and paths you enter in templates can be part of this data. |
 | Temporary extension session storage | The extension can hold the edited paper and save details while it hands a save to a background tab. Queue task state can also be held during a browser session. |
+| Local image cache | IndexedDB can hold up to 256 MiB of downloaded image data, hashed lookup keys, file checksums, image types, expiration times and host cooldowns. No article text or raw URLs are stored in the cache. The cache is local to this browser profile and is never synced. |
 | Your files | A save can create Markdown, HTML, images, selected supplements, ZIP files and reports. The extension remembers the default paper folder through a local browser directory handle. A folder chosen for one paper is held only in its save tab. The Archives view reads archive metadata from the folder you authorize. |
 
 ## When data goes to another destination
@@ -60,6 +61,11 @@ You can restrict site access in Chrome's extension settings.
 **Forget pairing** removes the extension's
 local key. **Reset pairing** also invalidates the old key at the running
 service. Forgetting the default directory releases the saved folder reference.
+Cached images may be reused for up to 24 hours. Expiration stops reuse.
+Older records can remain on disk until their slots are reused. To clear only
+the image cache, close active saves and remove the `paper-clipper-image-cache`
+IndexedDB database in the developer tools of an extension page.
+
 Removing the extension clears its local extension storage. Files already saved
 in Downloads, a vault, a backup or the queue output directory remain under
 your control and can be deleted there.

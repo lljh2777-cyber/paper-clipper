@@ -128,6 +128,11 @@ export async function savePaper(options, { resolve = resolvePaper, runClip = cli
 			config.config.expectedDoi = selected.doi ?? undefined;
 			if (reportPath) await writeFile(reportPath, JSON.stringify({ ...report, status: 'capturing' }, null, 2) + '\n');
 			Object.assign(report, outcome(await runClip(config)));
+			const assets = report.conversion?.assets;
+			if (assets?.paused) {
+				report.code = assets.retryAt ? 'image-rate-limited' : 'image-access-required';
+				if (assets.retryAt) report.retryAfter = new Date(Math.min(assets.retryAt, 8.64e15)).toISOString();
+			}
 			report.nextStep = report.conversion?.nextStep?.message ?? 'Inspect the conversion report.';
 		}
 	} catch (error) {

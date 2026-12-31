@@ -267,6 +267,10 @@ export async function clipPaper(options) {
 				report.assets = assets.report;
 				records = assets.records;
 				console.error(`Images: ${report.assets.downloaded} downloaded, ${report.assets.failed} unresolved.`);
+				if (report.assets.transfer?.hits) console.error(`Reused ${report.assets.transfer.hits} verified image files from cache.`);
+				if (report.assets.paused) console.error(report.assets.retryAt
+					? 'Image host rate limit. Retry after ' + new Date(Math.min(report.assets.retryAt, 8.64e15)).toISOString()
+					: 'Image requests paused. Check access on the article page before retrying.');
 				const originals = report.assets.originals;
 				if (originals) console.error(`TIFF originals: ${originals.downloaded} downloaded, ${originals.failed} unavailable.`);
 			}

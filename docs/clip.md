@@ -122,7 +122,8 @@ batch report. Skipped items have no new conversion report. Unified reports show
 `running` until completion; during a batch, the underlying `_imports/` report is
 updated per item. A forcibly interrupted run can therefore remain `running`.
 Invalid arguments, unsafe Vault/output paths or an unwritable report directory can fail before a report is
-created. No resume or automatic retries are implied.
+created. The command does not automatically restart jobs. When you start a new
+conversion it can [reuse verified image downloads](paper-assets.md#download-limits-and-recovery).
 
 Exit codes remain `0` for success/skipped only, `1` for any failure or empty input,
 and `2` for incomplete content when no failures occurred. A failed HTTP access

@@ -16,6 +16,7 @@ const converter = [
 	'utils/paper-identity.mjs', 'utils/paper-identity.d.mts',
 	'utils/markdown-images.mjs', 'utils/markdown-images.d.mts',
 	'utils/image-policy.mjs', 'utils/image-policy.d.mts',
+	'utils/image-cache.mjs', 'utils/image-cache.d.mts', 'utils/image-transfer.mjs', 'utils/image-transfer.d.mts',
 	'utils/paper-math.mjs', 'utils/paper-math.d.mts',
 	'utils/cell-citations.mjs', 'utils/cell-citations.d.mts',
 	'utils/variables/prompt.ts',
@@ -26,14 +27,14 @@ const modules = [
 	'import-papers', 'watch-exports', 'browser-queue', 'clip', 'archive-papers', 'paper-assets', 'check-paper', 'paper-captions',
 	'accept-assets', 'accept-papers', 'paper-validation', 'paper-sections',
 ];
-const extras = ['build-cli', 'paper-markdown', 'paper-metadata', 'accept-math', 'accept-vault', 'accept-clip-vault'];
+const extras = ['build-cli', 'paper-markdown', 'paper-metadata', 'image-cache', 'accept-math', 'accept-vault', 'accept-clip-vault'];
 const documents = ['browser-fetcher', 'browser-queue', 'in-app-browser', 'clip', 'import-papers', 'watch-exports', 'paper-agent', 'paper-assets', 'paper-clipper', 'vault-archive'];
 export const coreFiles = [
 	'LICENSE', '.gitignore', 'scripts/in-app-paper.json',
 	...converter.map(file => `src/${file}`),
 	...modules.flatMap(name => [`scripts/${name}.mjs`, `scripts/${name}.test.mjs`]),
 	...extras.map(name => `scripts/${name}.mjs`),
-	'scripts/clip-vault.test.mjs', 'scripts/fixtures/paper-acceptance.json', 'scripts/fixtures/nature-review.mjs',
+	'scripts/clip-vault.test.mjs', 'scripts/image-transfer.test.mjs', 'scripts/fixtures/paper-acceptance.json', 'scripts/fixtures/nature-review.mjs',
 	'scripts/paper-math.test.mjs', 'scripts/fixtures/mathjax.mjs', 'scripts/fixtures/mathjax-runtime.mjs', 'scripts/fixtures/pmc.mjs',
 	'scripts/fixtures/cell-author-year.mjs',
 	'scripts/fixtures/nature-figures.mjs',

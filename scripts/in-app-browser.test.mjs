@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { before, test } from 'node:test';
+import { EventEmitter } from 'node:events';
+import https from 'node:https';
+import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { parseHTML } from 'linkedom';
 import { parseOptions, prepareSnapshot, saveFromBrowser } from './in-app-browser.mjs';
@@ -124,6 +127,44 @@ test('DOI mismatch cannot publish, and timeout or ambiguous title never starts a
 		resolve: async () => ({ status: 'needs-selection', candidates: [] }), ready: () => assert.fail(),
 	});
 	assert.equal(unresolved.status, 'needs-selection');
+});
+
+test('Skill reuses only completed images after interruption and reports rate limiting without retry storms', async t => {
+	const old = process.env.PAPER_CLIPPER_IMAGE_CACHE;
+	process.env.PAPER_CLIPPER_IMAGE_CACHE = path.join(directory, 'resume-cache');
+	t.after(() => {
+		if (old === undefined) delete process.env.PAPER_CLIPPER_IMAGE_CACHE;
+		else process.env.PAPER_CLIPPER_IMAGE_CACHE = old;
+	});
+	const requests = [];
+	const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aDXsAAAAASUVORK5CYII=', 'base64');
+	t.mock.method(https, 'get', (target, _options, callback) => {
+		requests.push(target.pathname);
+		const response = Readable.from([png]);
+		response.statusCode = target.hostname === 'busy.example.org' ? 429 : requests.length === 2 ? 403 : 200;
+		response.headers = { 'content-type': 'image/png', 'retry-after': '3600' };
+		queueMicrotask(() => callback(response));
+		return new EventEmitter();
+	});
+	const save = async host => {
+		const images = ['a', 'b'].map(id => '<img alt="Site ' + id + '" src="https://' + host + '/' + id + '.png">').join('');
+		const snapshot = capture(html.replace('</article>', images + '</article>'));
+		const { ready, result } = start(options());
+		await submit((await ready).receiver, { ...snapshot, url: 'https://example.org/article/12345' });
+		return result;
+	};
+	const first = await save('cdn.example.org');
+	assert.equal(first.status, 'incomplete');
+	assert.equal(first.conversion.assets.downloaded, 1);
+	const resumed = await save('cdn.example.org');
+	assert.equal(resumed.status, 'saved');
+	assert.equal(resumed.conversion.assets.transfer.hits, 1);
+	assert.deepEqual(requests, ['/a.png', '/b.png', '/b.png']);
+	const limited = await save('busy.example.org');
+	assert.equal(limited.status, 'incomplete');
+	assert.equal(limited.code, 'image-rate-limited');
+	assert.ok(Date.parse(limited.retryAfter) > Date.now());
+	assert.equal(requests.length, 4);
 });
 
 test('URL capture remains text-only on request and each run gets a fresh directory', async () => {

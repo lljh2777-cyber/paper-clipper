@@ -24,7 +24,7 @@ export function imageRecord(source: string, path: string, url: string | undefine
 export function createIntegrity(source: string, quality: ImageQuality, content: ContentChecks | undefined, markdown: string, files: ImageRecord[]): Promise<IntegrityReport>;
 export function checkIntegrity(manifest: unknown, markdown: string, io: {
 	read(path: string, limit: number): Promise<Uint8Array | null>;
-	fetch(url: string, source: string, limit: number, tiff: boolean): Promise<Uint8Array>;
+	fetch(url: string, source: string, limit: number, tiff: boolean, expectedHash?: string): Promise<Uint8Array>;
 	create(path: string, bytes: Uint8Array): Promise<void>;
 }, repair?: boolean): Promise<IntegrityReport>;
 export function integrityRows(report: Pick<IntegrityReport, 'metrics'>, chinese?: boolean): { state: Metric['state'] | 'info'; label: string; value: string }[];

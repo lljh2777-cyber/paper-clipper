@@ -70,7 +70,7 @@ export async function selectDisplayImage(job, retrieve, signal) {
 			return { ...result, selectedUrl: candidate, selection,
 				...(plos && { displaySize: new URL(candidate).searchParams.get('size') }) };
 		} catch (error) {
-			if (signal?.aborted || index === candidates.length - 1) throw error;
+			if (signal?.aborted || error?.paused || index === candidates.length - 1) throw error;
 		}
 	}
 	throw new Error('No display image candidate.');

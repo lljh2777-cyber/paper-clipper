@@ -161,42 +161,65 @@ describe('manual image ZIP', () => {
 		expect((await pending).imageCount).toBe(1);
 		expect(fetcher).toHaveBeenCalledTimes(2);
 	});
-	it('holds new same-origin jobs during a 429 cooldown and resumes only missing images', async () => {
-		vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
-		vi.setSystemTime(new Date('2026-11-28T08:00:00Z'));
-		const page = 'https://example.org/paper';
-		const blocked = 'https://example.org/busy';
-		const others = [1, 2, 3].map(n => `https://example.org/${n}`);
-		const session = createImageDownloadSession();
-		let start!: () => void;
-		const firstRequest = new Promise<void>(resolve => { start = resolve; });
-		let recover = false;
-		let finishOther!: () => void;
-		const inFlight = new Promise<void>(resolve => { finishOther = resolve; });
-		const fetcher = vi.fn(async (url: string) => {
-			if (url === blocked && !recover) {
-				start();
-				return new Response('Busy', { status: 429, headers: { 'Retry-After': '1' } });
-			}
-			if (url === others[0] || url === others[1]) await inFlight;
-			return new Response(png, { headers: { 'Content-Type': 'image/png' } });
+	it.each([429, 503, 403, 200])('stops before fallback on a long cooldown or HTML challenge (%i)', async status => {
+		const small = 'https://media.springernature.com/lw685/springer-static/image/art%3A10.1234%2Ftest/MediaObjects/Fig1.png';
+		const fetcher = mockFetch();
+		const limited = status === 429 || status === 503;
+		fetcher.mockResolvedValueOnce(new Response('Unavailable', { status, headers: limited ?
+			{ 'Retry-After': '3600' } : { 'Content-Type': 'text/html' } }));
+		await expect(prepareImageFiles(`![Figure](${small})`, 'https://www.nature.com/articles/test')).rejects.toMatchObject({
+			reason: 'download', paused: true, requests: [{ httpStatus: status, paused: true, retryAt: limited ? expect.any(Number) : undefined }],
 		});
-		vi.stubGlobal('fetch', fetcher);
-		const markdown = [blocked, ...others].map(url => `![Image](${url})`).join('\n');
+		expect(fetcher.mock.calls.map(([url]) => url)).toEqual([small.replace('/lw685/', '/full/')]);
+	});
+	it('retries a truncated 200 response before marking the file complete', async () => {
+		const fetcher = mockFetch();
+		fetcher.mockResolvedValueOnce(new Response(png.slice(0, -1), {
+			headers: { 'Content-Type': 'image/png', 'Content-Length': String(png.length) },
+		}));
+		const result = await prepareImageFiles('![A](https://example.org/a.png)', 'https://example.org/paper');
+		expect(fetcher).toHaveBeenCalledTimes(2);
+		expect(result.files['images/image-1.png']).toEqual(png);
+	});
+	it.each([206, 200])('resumes a stable range or replaces the prefix on HTTP %i', async status => {
+		const fetcher = mockFetch();
+		const etag = '"v1"';
+		const headers = { 'Content-Type': 'image/png', 'Accept-Ranges': 'bytes', 'Content-Length': String(png.length), etag };
+		fetcher.mockResolvedValueOnce(new Response(png.slice(0, 5), { headers }));
+		fetcher.mockResolvedValueOnce(status === 206 ? new Response(png.slice(5), { status, headers: {
+			...headers, 'Content-Length': '4', 'Content-Range': 'bytes 5-8/9',
+		} }) : new Response(png, { headers: { ...headers, etag: '"v2"' } }));
+		const result = await prepareImageFiles('![A](https://example.org/a.png)', 'https://example.org/paper');
+		expect(fetcher.mock.calls[1][1]?.headers).toEqual({ Range: 'bytes=5-', 'If-Range': etag });
+		expect(fetcher).toHaveBeenCalledTimes(2);
+		expect(result.files['images/image-1.png']).toEqual(png);
+	});
+	it('pauses queued same-origin jobs after repeated 429s, then resumes only missing images', async () => {
+		vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+		const page = 'https://example.org/paper';
+		const urls = ['ok', 'busy', 'later'].map(name => 'https://example.org/' + name);
+		const session = createImageDownloadSession();
+		const fetcher = mockFetch();
+		let recover = false;
+		fetcher.mockImplementation(async url => url === urls[1] && !recover
+			? new Response('Busy', { status: 429, headers: { 'Retry-After': '1' } })
+			: new Response(png, { headers: { 'Content-Type': 'image/png' } }));
+		const markdown = urls.map(url => `![Image](${url})`).join('\n');
 		const run = () => prepareImageFiles(markdown, page, undefined, {}, undefined, {}, [], undefined, session);
-		const first = expect(run()).rejects.toMatchObject({ reason: 'download', imageNumber: 1, requests: [{ imageNumber: 1, url: blocked, httpStatus: 429 }] });
-		await firstRequest;
-		await vi.advanceTimersByTimeAsync(0);
-		finishOther();
-		await vi.advanceTimersByTimeAsync(999);
-		expect(fetcher.mock.calls.map(([url]) => url)).not.toContain(others[2]);
-		await vi.advanceTimersByTimeAsync(3001);
+		const first = expect(run()).rejects.toMatchObject({ reason: 'download', paused: true, imageNumber: 2 });
+		await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+		await vi.advanceTimersByTimeAsync(2000);
+		expect(fetcher.mock.calls.map(([url]) => url)).toEqual([urls[0], urls[1], urls[1]]);
+		await vi.advanceTimersByTimeAsync(2000);
 		await first;
+		expect(fetcher.mock.calls.map(([url]) => url)).toEqual([urls[0], urls[1], urls[1], urls[1]]);
 		recover = true;
 		fetcher.mockClear();
 		const retry = run();
-		expect((await retry).imageCount).toBe(4);
-		expect(fetcher.mock.calls.map(([url]) => url)).toEqual([blocked]);
+		await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+		await vi.advanceTimersByTimeAsync(500);
+		expect((await retry).imageCount).toBe(3);
+		expect(fetcher.mock.calls.map(([url]) => url)).toEqual(urls.slice(1));
 	});
 
 	it('honors the last 429 cooldown when the user retries a failed save', async () => {
@@ -267,7 +290,7 @@ describe('manual image ZIP', () => {
 		expect(fetcher.mock.calls.map(call => call[0])).toEqual([large, small]);
 		expect(prepared.checks.images?.originalFallbacks).toBe(1);
 	});
-	it('downloads multiple images concurrently while preserving deterministic numbering and optional citation.bib', async () => {
+	it('downloads distinct origins concurrently while preserving deterministic numbering and optional citation.bib', async () => {
 		let inFlight = 0;
 		let maxInFlight = 0;
 		const resolvers: Record<string, () => void> = {};
@@ -281,15 +304,16 @@ describe('manual image ZIP', () => {
 			};
 		}));
 		vi.stubGlobal('fetch', fetcher);
-		const markdown = Array.from({ length: 6 }, (_, i) => `![Img ${i + 1}](https://example.org/${i + 1})`).join('\n');
+		const address = (n: number) => `https://cdn${n}.example.org/${n}`;
+		const markdown = Array.from({ length: 6 }, (_, i) => `![Img ${i + 1}](${address(i + 1)})`).join('\n');
 		const pending = createImageArchive(markdown, 'Paper', 'https://example.org', undefined, {}, undefined,
 			{ doi: '10.1234/conc', published: '2026-01-01' }, {}, [], '@article{key2026, title = {Paper}}\n');
 		await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3));
 		expect(maxInFlight).toBe(3);
 		// Resolve out of order: 3, 2, 1, then 6, 5, 4.
-		for (const index of [3, 2, 1]) resolvers[`https://example.org/${index}`]();
+		for (const index of [3, 2, 1]) resolvers[address(index)]();
 		await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(6));
-		for (const index of [6, 5, 4]) resolvers[`https://example.org/${index}`]();
+		for (const index of [6, 5, 4]) resolvers[address(index)]();
 		const archive = await pending;
 		const files = unzipSync(archive.bytes);
 		const root = archive.fileName.slice(0, -4);

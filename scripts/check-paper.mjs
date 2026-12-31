@@ -3,7 +3,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { checkIntegrity, imagePath, integrityRows, readInventory } from '../src/utils/paper-integrity.mjs';
-import { fetchImage } from './paper-assets.mjs';
+import { fetchImage, imageSession } from './paper-assets.mjs';
 
 async function readRegular(file, limit) {
 	const stat = await lstat(file);
@@ -12,6 +12,7 @@ async function readRegular(file, limit) {
 }
 
 export async function checkPaper(target, { repair = false, download = fetchImage } = {}) {
+	const session = repair ? imageSession() : undefined;
 	const input = path.resolve(target), info = await lstat(input);
 	if (!info.isDirectory() && !info.isFile()) throw new Error('Expected a regular Markdown file or an archive folder.');
 	const root = await realpath(info.isDirectory() ? input : path.dirname(input));
@@ -57,8 +58,8 @@ export async function checkPaper(target, { repair = false, download = fetchImage
 			try { return await readRegular(await resolveImage(relative), limit); }
 			catch (error) { if (error.code === 'ENOENT') return null; throw error; }
 		},
-		async fetch(url, source, maxBytes, tiff) {
-			return (await download(url, { maxBytes, tiff })).bytes;
+		async fetch(url, source, maxBytes, tiff, expectedHash) {
+			return (await download(url, { maxBytes, tiff, expectedHash, source, session })).bytes;
 		},
 		async create(relative, data) {
 			await writeFile(await resolveImage(relative, true), data, { flag: 'wx' });

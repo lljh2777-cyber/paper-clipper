@@ -56,7 +56,7 @@
 		"test:clip": "npm run build:cli && node --test scripts/clip.test.mjs scripts/clip-vault.test.mjs",
 		"accept:papers": "npm run build:cli && node scripts/accept-papers.mjs",
 		"test:acceptance": "node --test scripts/accept-papers.test.mjs scripts/paper-captions.test.mjs",
-		"test:assets": "node --test scripts/paper-assets.test.mjs scripts/accept-assets.test.mjs",
+		"test:assets": "node --test scripts/paper-assets.test.mjs scripts/image-transfer.test.mjs scripts/accept-assets.test.mjs",
 		"test:paper-parity": "npm run build:cli && npm run build:chrome:dev && node --test scripts/paper-parity.test.mjs && node scripts/test-paper-parity.mjs",
 		"accept:assets": "npm run build:cli && node scripts/accept-assets.mjs",
 		"test:paper": "npm run build:cli && node --test scripts/fetch-page.test.mjs scripts/clip-paper.test.mjs",

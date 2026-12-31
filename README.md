@@ -26,6 +26,11 @@ offers **Standard**, **HD** and **HD + originals** (default). The same
 to the CLI and Skill. Use `--download-assets --image-quality hd` for
 large display images without extra TIFFs.
 
+If a transfer stops, retry the same article. Completed, verified public images
+can be reused across saves for up to 24 hours. The CLI and Skill share a
+local cache. Chrome uses its own on-device cache. See
+[download limits and recovery](docs/paper-assets.md#download-limits-and-recovery).
+
 In Chrome, open **Settings → Templates** to edit a template name, note name
 and Markdown body. Insert a field at the cursor with the buttons above the
 editor. Expand **Properties** or **Matching rules and Obsidian** to edit

@@ -104,6 +104,23 @@ Capture full figures including links, responsive sources and captions. Keep
 the publisher's declared URLs intact. Check `conversion.assets.quality` and
 the selected sizes before reporting results. See `docs/paper-assets.md`.
 
+When an image transfer is interrupted, inspect `conversion.assets.transfer`,
+`paused`, `retryAt` and the top-level `code` and `retryAfter`. Stop the batch on
+`image-rate-limited` or `image-access-required`, including optional originals.
+Respect the given deadline or wait for access to be confirmed. Do not loop
+through fallback sizes or retry a challenge automatically.
+
+For an explicit retry of a partial conversion, prefer the saved
+`capture/paper.html` and its sidecar through the standalone entry point,
+with the confirmed DOI, the same image quality, `--download-assets` and a
+fresh output directory. Keep the existing note and do not recapture an
+unchanged page. The CLI and Skill share verified image checkpoints for up
+to 24 hours. Automatic retries can resume a byte range when the server
+provides a strong ETag and range support. After a restart each unfinished
+file starts from byte zero. Report cache hits and any unresolved files.
+For missing files in a completed archive, use the
+repair route above. Chrome maintains a separate local cache.
+
 ## Interpret the result
 
 For the browser queue, read the current report path printed by the command and

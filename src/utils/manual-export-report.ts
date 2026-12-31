@@ -18,6 +18,7 @@ export interface ManualExportChecks {
 	stages: { extraction: ManualChecks; template: ManualChecks; output: ManualChecks };
 	limitations: string[];
 	images?: { status: 'passed'; quality?: import('./image-sources.mjs').ImageQuality; scope: string; downloaded: number; originalFallbacks: number;
+		transfer?: { requests: number; retries: number; hits: number; paused: number };
 		originals?: { downloaded: number; failed: number; bytes: number } };
 	attachments?: { selected: number; downloaded: number; scope: string; contentSafety: 'not-assessed' };
 }

@@ -75,7 +75,10 @@ async function showFailure(error: unknown) {
 	retry.hidden = true;
 	keep.hidden = version.hidden = true;
 	if (error instanceof ImageArchiveError) {
-		summary = getMessage(`paperSaveImageError_${error.reason}`, String(error.imageNumber));
+		const deadline = Math.max(...error.requests.map(request => request.retryAt ?? 0), 0);
+		summary = error.paused ? getMessage(deadline ? 'paperSaveRateLimited' : 'paperSaveChallenge',
+			deadline ? new Date(Math.min(deadline, 8.64e15)).toLocaleString() : undefined)
+			: getMessage(`paperSaveImageError_${error.reason}`, String(error.imageNumber));
 		// Image addresses can be signed; show them here without saving them in result history.
 		const diagnostics = error.requests.map(({ imageNumber, url, httpStatus }) => {
 			const http = httpStatus === undefined ? getMessage('paperSaveImageHttpUnavailable') : `HTTP ${httpStatus}`;
@@ -145,6 +148,7 @@ async function save() {
 		} else renderIntegrity(panel, checks.integrity);
 	}
 	if (format !== 'markdown') status.textContent += '\n' + (summary.warning ? getMessage('paperSaveNeedsReview') + '\n' : '') + summary.message;
+	if (checks?.images?.transfer?.hits) status.textContent += '\n' + getMessage('paperSaveImageCache', String(checks.images.transfer.hits));
 	status.dataset.warning = String(summary.warning);
 	try {
 		if (format === 'markdown') await incrementStat('markdown', undefined, undefined, source, title);

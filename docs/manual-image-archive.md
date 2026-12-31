@@ -28,6 +28,11 @@ choose a folder for this save. Paper Clipper writes the ZIP after preparing its
 contents. If a filename is taken, it adds a numbered suffix. A successful save
 is recorded after the file closes. The save tab displays any permission request,
 failure or content review warning. Image download failures can be retried there.
+Automatic retries can resume interrupted images when the server supports
+byte ranges and supplies a strong ETag. Retry uses completed files from
+the open save page. After closing it, save
+the article again to reuse [verified cached images](paper-assets.md#download-limits-and-recovery).
+Follow any rate-limit or access prompt before trying again.
 
 ZIP and default-directory saves share the `year_short-title__DOI` folder layout
 (spaces and unsafe filename characters become underscores). The ZIP filename

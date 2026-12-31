@@ -143,8 +143,60 @@ npm run clip -- "E:\Paper_Clipper\exported-paper.html" --download-assets --overw
 Every conversion uses a fresh attachment directory, including overwrites. Old
 attachments, original exports and earlier reports are never deleted or overwritten.
 If publishing Markdown fails, downloaded files remain as diagnostic artifacts.
-No cross-run cache, repeated retries or cleanup is performed. Users must clean up
-unneeded run/attachment directories manually.
+Users manage old run and attachment directories separately from the cache.
+
+## Download limits and recovery
+
+Chrome, the CLI and the Skill use the same image policy. Within a save or
+repair, requests to a single origin run one at a time with at least 500 ms
+between starts. The extension can work on three distinct origins at once.
+Keep separate conversions sequential. These limits do not coordinate
+independent processes or different browser profiles.
+
+- Network errors, timeouts, HTTP 408, 429 and 5xx get at most two retries.
+  A 429 or a 503 with `Retry-After` applies a cooldown to the whole origin.
+  The delay may be seconds or an HTTP date. Waits over ten seconds and
+  exhausted rate-limit retries pause new requests to that host. When
+  storage is available a hashed deadline can survive a restart.
+- An authentication response or HTML access challenge pauses that origin.
+  Confirm access before retrying. Ordinary 403/404 errors may use another
+  declared size. Invalid files and oversized responses are never cached.
+- During automatic retries, a response with a known length, byte range
+  support, a strong ETag and no content encoding can resume from its last
+  received byte. The downloader sends `Range` and `If-Range` and verifies
+  the returned ETag, MIME type, offset and total length. A complete 200
+  response replaces the prefix. A mismatched partial response is discarded.
+- Across saves, a checkpoint is one complete image or TIFF. Partial bytes
+  stay in memory only during the current transfer and expire with it.
+  Retry in the open Chrome save page or start a new save.
+  To reuse a Skill capture, pass the retained `capture/paper.html` with
+  its sidecar, the verified DOI and a fresh output directory.
+
+```sh
+node scripts/save-paper.mjs "10.1234/example" --html "run/capture/paper.html" --download-assets --output-dir "output/resumed"
+```
+
+The CLI and Skill share `output/image-cache-v1/`. Set
+`PAPER_CLIPPER_IMAGE_CACHE` to a dedicated local directory to isolate runs
+or to `off` to bypass persistent storage. Chrome uses extension-local IndexedDB.
+Each store uses at most 512 slots and a 256 MiB image budget. Checkpoints
+expire after at most 24 hours and can be replaced sooner. Expiration stops
+reuse without immediately removing bytes from disk. No credentials, raw URLs
+or signed query strings go into these stores. Only HTTPS requests with clean
+URLs or validated PLOS parameters qualify. Private, no-store and no-cache
+responses are excluded. Storage failures leave regular downloads available.
+
+Lookup uses the article URL, exact requested rendition and image kind.
+Before reuse the clipper checks the byte count, SHA-256, MIME type, file
+signature and remaining paper budget. Repair also checks the archive digest
+when known. A local hit does not verify whether a publisher has replaced
+an image at the same URL since the previous download.
+
+See `assets.transfer` in CLI/Skill reports and `images.transfer` in Chrome
+checks for request, retry, cache hit and pause counts. `assets.retryAt` is
+a Unix timestamp in milliseconds. The Skill also returns an ISO date in
+`retryAfter` for image-host rate limits. A saved paper may still have a
+missing optional TIFF. Keep the original reports and inspect the inventory.
 
 ## Failure reporting
 

@@ -28,7 +28,8 @@ try {
 	await context.route('https://raw.githubusercontent.com/**', route => route.fulfill({ contentType: 'application/json', body: '{}' }));
 	await context.route(cellPage, route => route.fulfill({ contentType: 'text/html', body: '<html><head><title>Synthetic paper</title></head><body><article><h1>Synthetic paper</h1><p>' + 'Synthetic paper body. '.repeat(100) + `</p><figure class="graphic"><img src="https://www.cell.com${smallPath}" data-viewer-src="${largePath}"><figcaption><div class="figure__title">Synthetic figure.</div><div class="accordion" hidden><div class="figure__caption__text__content"><p>Synthetic captured caption describing the experimental measurements.</p></div></div></figcaption></figure></article></body></html>` }));
 	await context.route(`https://www.cell.com${smallPath}`, route => route.fulfill({ contentType: 'image/png', body: png }));
-	await context.route(`https://www.cell.com${largePath}`, route => route.fulfill({ contentType: 'image/png', body: largePng }));
+	// This rendition must be fetched again for the 403 fallback test below.
+	await context.route(`https://www.cell.com${largePath}`, route => route.fulfill({ contentType: 'image/png', headers: { 'Cache-Control': 'no-store' }, body: largePng }));
 	await context.route('https://images.example.org/**', route => route.fulfill({ contentType: 'image/png', body: png }));
 	const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker');
 	const origin = `chrome-extension://${new URL(worker.url()).hostname}`;
@@ -186,7 +187,14 @@ try {
 	await popup.waitForFunction(() => document.querySelector('#note-content-field')?.value.includes('Synthetic paper body.'));
 	// Exercise a failed retry through the same control: no partial download or editor loss.
 	await context.route('https://images.example.org/bad.png', route => route.fulfill({ status: 403, body: 'Not authorized' }));
-	const failedNote = '![x](https://images.example.org/bad.png)';
+	// A fresh save page must read the prior checkpoint from IndexedDB,
+	// even if that URL has become unavailable since the first save.
+	let heldRequests = 0;
+	await context.route('https://images.example.org/held.png', route => {
+		heldRequests++;
+		return route.fulfill({ status: 404 });
+	});
+	const failedNote = '![Held](https://images.example.org/held.png)\n\n![x](https://images.example.org/bad.png)';
 	await popup.locator('#note-content-field').fill(failedNote);
 	const beforeFailure = await countZipFiles(worker);
 	await popup.locator('#more-btn').click();
@@ -211,7 +219,10 @@ try {
 	marked.walkTokens(marked.lexer(strFromU8(retryZip[Object.keys(retryZip).find(name => name.endsWith('/paper.md'))])), token => {
 		if (token.type === 'image') retryImages.push({ text: token.text, href: token.href });
 	});
-	assert.deepEqual(retryImages, [{ text: 'x', href: 'images/image-1.png' }]);
+	assert.deepEqual(retryImages, [{ text: 'Held', href: 'images/image-1.png' }, { text: 'x', href: 'images/image-2.png' }]);
+	assert.equal(heldRequests, 0);
+	const retryChecks = JSON.parse(strFromU8(retryZip[Object.keys(retryZip).find(name => name.endsWith('/checks.json'))]));
+	assert.equal(retryChecks.images.transfer.hits, 1);
 	assert.equal(await countZipFiles(worker), beforeFailure + 1);
 	// Reopening the editor restores terminal feedback without persisting a manuscript.
 	await article.bringToFront();

@@ -143,6 +143,15 @@ export function parseOptions(args) {
 }
 
 export function nextStep(item, route) {
+	if (item.assets?.paused) {
+		const time = item.assets.retryAt;
+		return {
+			code: time ? 'image-rate-limited' : 'image-access-required',
+			message: (time ? 'Image requests paused until ' + new Date(Math.min(time, 8.64e15)).toISOString() + '. ' :
+				'Check image access on the article page before retrying. ') +
+				'Reuse the retained HTML in a new output directory. Verified cached images are reused automatically.',
+		};
+	}
 	if ([item.quality, item.archive?.quality].some(quality => quality?.reasons.some(reason => /^(?:output-)?formula-preservation$/.test(reason)))) return {
 		code: 'review-formulas', message: 'Formula preservation failed. Inspect formulaPreservation in the report and the retained source HTML; reconvert only after the source is loaded and its formula layout is supported. Existing notes were not repaired or overwritten.',
 	};

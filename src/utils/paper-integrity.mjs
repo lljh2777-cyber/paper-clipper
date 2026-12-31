@@ -217,7 +217,7 @@ export async function checkIntegrity(manifest, markdown, io, repair = false) {
 		const f = records.find(item => item.path === path);
 		try {
 			if (slots <= 0 || budget <= 0 || f.size > budget) throw new Error('Limit');
-			const data = await io.fetch(f.url, source, Math.min(imageLimits.file, budget), f.kind === 'tiff');
+			const data = await io.fetch(f.url, source, Math.min(imageLimits.file, budget), f.kind === 'tiff', f.sha256);
 			budget -= data.length;
 			if (budget < 0 || !await verify(f, data)) throw new Error('Mismatch');
 			await io.create(path, data);

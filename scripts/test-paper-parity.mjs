@@ -22,6 +22,10 @@ import { corpusCases } from './fixtures/parity-corpus.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
+// Each path must independently request every fixture. Never read, replace
+// or populate the user's persistent download cache during a replay.
+process.env.PAPER_CLIPPER_IMAGE_CACHE = 'off';
+
 async function recordedSample(directory) {
 	const dir = resolve(directory);
 	const inventory = await checkPaper(dir);
