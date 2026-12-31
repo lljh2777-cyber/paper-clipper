@@ -1,8 +1,8 @@
-# Paper Archive
+# Paper Clipper and Paper Archive
 
-This optional Rust program checks and archives saved papers offline. Its
-separate `images` command is a network worker for the Node CLI and Skill.
-All three capture paths still work without Rust.
+This package builds two optional commands. `paper-clipper` runs a single
+paper workflow. `paper-archive` keeps its offline archive commands and the
+`images` worker. All three capture paths still work without Rust.
 
 ## Build and verify
 
@@ -15,15 +15,51 @@ may need to be restarted to pick up the Cargo bin directory.
 cargo fmt -p paper-archive --check
 cargo clippy --locked -p paper-archive --all-targets -- -D warnings
 cargo test --locked -p paper-archive
-cargo build --locked --release -p paper-archive
+cargo build --locked --release -p paper-archive --bins
 ```
 
-The executable is `target/release/paper-archive` with a `.exe` suffix on Windows.
+Both executables live in `target/release` with a `.exe` suffix on Windows.
 Cargo uses the committed application lockfile. After downloading the locked
 dependencies once, add `--offline` to Cargo builds and tests. Tests create
 fresh fixtures under the repository's ignored `output/rust-tests/` folder.
 
-## Offline commands
+## Paper Clipper commands
+
+From the repository root with Node dependencies installed, build the shared
+converter and choose the command for the task. Use a fresh output directory
+for each save. The HTML example expects a Clipper export and its JSON sidecar.
+
+```powershell
+node scripts/build-cli.mjs
+$clip = '.\rust\target\release\paper-clipper.exe'
+& $clip save '10.1234/example' --resolve-only
+& $clip save '10.1234/example' --html 'run/capture/paper.html' --download-assets -o 'output/saved'
+& $clip browser '10.1234/example' -o 'output/from-browser'
+& $clip check 'output/saved/paper.md' --json
+& $clip repair 'output/saved/paper.md' --json
+```
+
+* A simple DOI lookup with `--resolve-only`, `check` and `repair` run in Rust
+  without Node. Checks are offline. Repair can make public network requests
+  only for eligible missing files. It checks article and figure URLs, Markdown
+  references, file limits and available digests before publishing and rescans
+  the archive. It never replaces an existing file.
+* Keep the release binaries in this checkout for article capture. The Rust CLI
+  runs the workflow and saves its report. A Node child loads `rust/bridge.mjs`
+  for title search, HTML acquisition, Markdown conversion, quality gates and
+  Vault writes. Set `PAPER_CLIPPER_NODE` to select the Node executable.
+  `save` uses remote images unless given `--download-assets`. `browser` waits
+  for a [built-in browser snapshot](../docs/in-app-browser.md) and saves images
+  by default. Both use the Rust image worker by default. Set
+  `PAPER_CLIPPER_IMAGE_ENGINE=typescript` to use the existing downloader for saves.
+* The installed Skill prefers these commands when both binaries and the bridge
+  exist. The Node entry points remain available, including in a core-only export.
+  Choose the route before starting to avoid repeating requests or writes.
+* Commands emit one JSON result on stdout and progress on stderr. Exit 0
+  indicates success, 1 a failure, 2 a result requiring attention and 3 an
+  unresolved choice or existing output. Inspect `status` and `saved` for saves.
+
+## Offline archive commands
 
 Run these examples from the repository root after a release build.
 
@@ -62,9 +98,9 @@ Inspect it and select a fresh destination before retrying.
 
 Exit 0 indicates a completed operation, including a duplicate or a lookup with
 no matches. Exit 2 indicates an integrity check requiring attention. Exit 1
-indicates a command, input or I/O error. Recovery URLs and download eligibility
-stay with the publisher rules in the existing [image checker](../docs/paper-assets.md).
-Use `node scripts/check-paper.mjs <path> --repair-images` for intentional repairs.
+indicates a command, input or I/O error. Use `paper-clipper check` for recovery
+URLs and download eligibility. For intentional repairs use `paper-clipper repair`
+or the [Node image checker](../docs/paper-assets.md) with `--repair-images`.
 
 ## Opt into Rust image downloads
 
@@ -105,8 +141,9 @@ loopback-only example and run the synthetic fault tests. The example routes
 each URL, including redirects, to a local server by its SHA-256 digest.
 
 ```sh
-cargo build --release --locked --manifest-path rust/Cargo.toml --example replay
-node --test rust/bench/transfers.test.mjs
+cargo build --release --locked --manifest-path rust/Cargo.toml --bins --example replay
+node scripts/build-cli.mjs
+node --test rust/bench/transfers.test.mjs rust/bench/cli.test.mjs
 ```
 
 With a local [publisher corpus](../docs/paper-parity.md) and the current CLI
@@ -119,6 +156,23 @@ node scripts/test-paper-parity.mjs --corpus output/publisher-corpus --rust-image
 python3 rust/bench/downloads.py output/publisher-corpus output/download-engines
 python3 rust/bench/downloads.py output/publisher-corpus output/download-integrated --integrated
 ```
+
+To compare the complete CLI, replace `run-EXAMPLE` with the successful
+TypeScript corpus run. For a synthetic run from `node scripts/test-paper-parity.mjs`,
+pass only its run directory to `cli-parity.mjs`.
+
+```sh
+node rust/bench/cli-parity.mjs output/paper-parity/run-EXAMPLE output/publisher-corpus
+python3 rust/bench/cli.py output/publisher-corpus output/paper-parity/run-EXAMPLE output/cli-comparison --rounds 3
+```
+
+The parity test compares both capture commands, check reports and missing-file
+repairs against Chrome, Node and Skill saves. The benchmark requires `psutil`.
+It alternates the order of the two CLIs and checks the same captures, Markdown
+with per-run image directories normalized, asset hashes and loopback requests.
+Each time is the median total for the corpus. Peak memory is the largest
+individual invocation. Saves sample the whole process tree approximately every
+5 ms with the image cache off. Checks and DOI lookups use OS peak RSS.
 
 The benchmark requires Python 3.10+ on Windows or Linux with GNU time. It
 checks MIME, length, SHA-256 and actual requests on cold and warm saves, on

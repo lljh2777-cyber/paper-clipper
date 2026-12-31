@@ -6,7 +6,7 @@ The Skill passes the snapshot to the repository's CLI. The CLI and Chrome extens
 
 ## Choose the article
 
-For a title or DOI, run the standalone `entryPoint` with the full identifier and `--resolve-only`. Continue only on `resolved`. Use `resolution.selected.url` for navigation and `resolution.selected.doi` as the receiver input. A confirmed DOI avoids repeating the title search. For a direct publisher URL use the original URL for both operations. Use `--resolve-only` for DOI resolver URLs too. Never choose the first of several candidates automatically.
+For a title or DOI, run the Skill's selected save command with the full identifier and `--resolve-only`. Continue only on `resolved`. Use `resolution.selected.url` for navigation and `resolution.selected.doi` as the receiver input. A confirmed DOI avoids repeating the title search. For a direct publisher URL use the original URL for both operations. Use `--resolve-only` for DOI resolver URLs too. Never choose the first of several candidates automatically.
 
 Open the target in the built-in browser, or reuse the user's designated tab. Check that the final page displays the requested paper and article sections beyond the abstract. Review figure loading, expandable content and math where applicable. Do not capture an access challenge, error page, preview or account page. For login or verification use the browser's user takeover flow and wait for authorized access before saving. If the in-app browser cannot reach the article, report the limitation. Use the extension queue or another acquisition route only when requested.
 
@@ -52,7 +52,13 @@ Use only a selector confirmed in the current document. If only part of the artic
 
 ## Hand off once
 
-After capture, start the following command from `repositoryRoot` with an argument array, replacing `node` with `nodeExecutable`. Use a process tool that yields the running session and its stderr so CUA can submit before it exits. Do not use a shell command composed from page content.
+After capture, start one receiver from `repositoryRoot` with an argument array.
+For the Rust route use the selected release binary with `browser` and the
+confirmed DOI or original publisher URL. Set `PAPER_CLIPPER_NODE` to
+`nodeExecutable` for that process. For the Node route use the command below
+with the installed `nodeExecutable`. Use a process tool that yields the running
+session and its stderr so CUA can submit before it exits. Do not use a shell
+command composed from page content.
 
 ```sh
 node scripts/in-app-browser.mjs "<confirmed DOI or original publisher URL>"

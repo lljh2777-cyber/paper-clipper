@@ -78,6 +78,10 @@ impl Layout {
 }
 
 pub fn check(target: &Path) -> Result<Value> {
+    inspect(target, false)
+}
+
+pub fn inspect(target: &Path, include_recovery: bool) -> Result<Value> {
     let (root, name) = if plain(target)?.is_dir() {
         (target, None)
     } else {
@@ -120,7 +124,7 @@ pub fn check(target: &Path) -> Result<Value> {
         "Invalid Markdown name"
     );
     let md = local::read(&root.join(filename), MARKDOWN)?;
-    scan(root, &layout, &report["integrity"], &md)
+    scan(root, &layout, &report["integrity"], &md, include_recovery)
 }
 
 pub fn bundle_check(root: &Path, report: &Value) -> Result<Value> {
@@ -129,10 +133,17 @@ pub fn bundle_check(root: &Path, report: &Value) -> Result<Value> {
         &Layout::Chrome,
         &report["integrity"],
         &local::read(&root.join("paper.md"), MARKDOWN)?,
+        false,
     )
 }
 
-fn scan(root: &Path, layout: &Layout, manifest: &Value, md: &[u8]) -> Result<Value> {
+fn scan(
+    root: &Path,
+    layout: &Layout,
+    manifest: &Value,
+    md: &[u8],
+    include_recovery: bool,
+) -> Result<Value> {
     let items = manifest["files"]
         .as_array()
         .context("No supported image inventory")?;
@@ -268,12 +279,17 @@ fn scan(root: &Path, layout: &Layout, manifest: &Value, md: &[u8]) -> Result<Val
     } else {
         "unchecked"
     };
-    // Download eligibility stays with the publisher rules in TypeScript.
     let mut report = json!({"schemaVersion":1,"quality":quality,"content":content,"markdownSha256":hash,"files":files,
         "changed":changed,"metrics":metrics,"status":status,"bytes":bytes,"missing":missing,"conflicts":conflicts,"restored":[]});
     if !widths.is_empty() {
         report["widthMin"] = json!(widths.iter().min());
         report["widthMax"] = json!(widths.iter().max());
+    }
+    if include_recovery {
+        let sidecar = manifest
+            .get("recoveryFile")
+            .and_then(|_| local::json(&root.join("image-report.json"), REPORT).ok());
+        crate::recovery::enrich(&mut report, manifest, sidecar.as_ref(), &links);
     }
     Ok(report)
 }

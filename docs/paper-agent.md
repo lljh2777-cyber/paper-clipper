@@ -88,6 +88,12 @@ calling local code, not an AI replacement for the converter or its content check
 
 ## Run
 
+The examples below use the original Node entry point. In a checkout with both
+[Rust executables](../rust/README.md#paper-clipper-commands) built, the local
+Skill prefers `paper-clipper save` and `paper-clipper browser`. It uses the
+configured Node runtime for article conversion and the extension queue.
+Use the Node commands directly to select the TypeScript implementation.
+
 Run these commands from the repository root.
 Build the existing converter once after converter source changes:
 

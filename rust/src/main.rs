@@ -1,8 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod bundle;
-mod check;
-use paper_archive::{download, images, local};
+use paper_archive::{check, download, images, local};
 
 use anyhow::{Result, bail};
 use serde_json::{Value, json};

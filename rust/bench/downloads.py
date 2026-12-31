@@ -39,20 +39,20 @@ def load(corpus):
     return plan, bodies, expected, routes, missing
 
 
-def measure_group(command):
-    """Sample the Node caller and its direct worker together, excluding the HTTP server."""
+def measure_group(command, env=None):
+    """Sample the full process tree, excluding the HTTP server."""
     import psutil
     import subprocess
     import time
 
     start = time.perf_counter_ns()
     samples = []
-    with psutil.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+    with psutil.Popen(command, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
         def sample():
             while proc.poll() is None:
                 try:
                     rss = proc.memory_info().rss
-                    for child in proc.children():
+                    for child in proc.children(recursive=True):
                         try:
                             rss += child.memory_info().rss
                         except psutil.NoSuchProcess:
@@ -71,21 +71,7 @@ def measure_group(command):
     return json.loads(stdout), elapsed, max(samples)
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument('corpus', type=Path)
-    parser.add_argument('output', type=Path)
-    parser.add_argument('--rounds', type=int, default=3)
-    parser.add_argument('--integrated', action='store_true', help='Include the Node caller and worker (requires psutil)')
-    args = parser.parse_args()
-    require(1 <= args.rounds <= 20, 'Invalid number of rounds')
-    plan, bodies, expected, routes, missing = load(args.corpus.resolve())
-    out = args.output.resolve()
-    out.mkdir(parents=True, exist_ok=False)
-    inputs = out / 'plan.json'
-    inputs.write_text(json.dumps(plan), encoding='utf-8')
-    calls = []
-
+def fixture_server(bodies, calls):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             calls.append(self.path)
@@ -102,8 +88,26 @@ def main():
         def log_message(self, *_):
             pass
 
+    return ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('corpus', type=Path)
+    parser.add_argument('output', type=Path)
+    parser.add_argument('--rounds', type=int, default=3)
+    parser.add_argument('--integrated', action='store_true', help='Include the Node caller and worker (requires psutil)')
+    args = parser.parse_args()
+    require(1 <= args.rounds <= 20, 'Invalid number of rounds')
+    plan, bodies, expected, routes, missing = load(args.corpus.resolve())
+    out = args.output.resolve()
+    out.mkdir(parents=True, exist_ok=False)
+    inputs = out / 'plan.json'
+    inputs.write_text(json.dumps(plan), encoding='utf-8')
+    calls = []
+
     records = []
-    with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
+    with fixture_server(bodies, calls) as server:
         port = str(server.server_port)
         threading.Thread(target=server.serve_forever, daemon=True).start()
 

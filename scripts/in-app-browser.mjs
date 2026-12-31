@@ -14,7 +14,7 @@ import { savePaper } from './save-paper.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const maxBytes = 30 * 1024 * 1024;
 const maxFormBytes = 3 * (maxBytes + 64 * 1024);
-const usage = `Usage: node scripts/in-app-browser.mjs "<title | DOI | URL>" [options]
+export const usage = `Usage: node scripts/in-app-browser.mjs "<title | DOI | URL>" [options]
 
 Receive one rendered publisher snapshot from Codex's built-in browser.
 The Agent opens the article and fills the local form (docs/in-app-browser.md).
@@ -98,7 +98,7 @@ export function prepareSnapshot(data, selected) {
 	return { html, metadata };
 }
 
-async function convert(options, resolution, data) {
+async function captureOptions(options, resolution, data) {
 	const { html, metadata } = prepareSnapshot(data, resolution.selected);
 	await mkdir(options.outputDir, { recursive: true });
 	const outputDir = await mkdtemp(path.join(options.outputDir, 'run-'));
@@ -108,8 +108,7 @@ async function convert(options, resolution, data) {
 	await writeFile(htmlPath, html, { flag: 'wx', mode: 0o600 });
 	await writeFile(htmlPath + '.json', JSON.stringify(metadata, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
 	// Reuse the file route and its DOI, content, image and Vault gates. Resolve titles once.
-	return savePaper({ query: options.query, htmlPath, outputDir, forwardArgs: ['--output-dir', outputDir, ...options.forward] },
-		{ resolve: async () => resolution });
+	return { query: options.query, htmlPath, outputDir, forwardArgs: ['--output-dir', outputDir, ...options.forward] };
 }
 
 const form = '<!doctype html><meta charset="utf-8"><title>Paper Clipper</title><h1>Paper Clipper</h1>' +
@@ -169,14 +168,23 @@ async function receive(waitMs, pageUrl, ready) {
 	}
 }
 
-export async function saveFromBrowser(options, { ready = event => console.error(JSON.stringify(event)), resolve = resolvePaper } = {}) {
+export async function preflightBrowser(options) {
 	await access(path.join(root, 'dist/cli.cjs'));
 	if (options.archive) await validateVaultDestination(options.archive, [options.outputDir]);
+}
+
+export async function captureFromBrowser(options, resolution, ready = event => console.error(JSON.stringify(event))) {
+	const snapshot = await receive(options.waitMs, resolution.selected.url, ready);
+	return captureOptions(options, resolution, snapshot);
+}
+
+export async function saveFromBrowser(options, { ready, resolve = resolvePaper } = {}) {
+	await preflightBrowser(options);
 	const resolution = await resolve(options.query);
 	if (resolution.status !== 'resolved') return { schemaVersion: 1, saved: false, output: null, resolution,
 		status: resolution.status, exitCode: resolution.status === 'needs-selection' ? 3 : 1 };
-	const snapshot = await receive(options.waitMs, resolution.selected.url, ready);
-	return convert(options, resolution, snapshot);
+	const capture = await captureFromBrowser(options, resolution, ready);
+	return savePaper(capture, { resolve: async () => resolution });
 }
 
 export async function main(args = process.argv.slice(2)) {

@@ -16,6 +16,17 @@ fn main() -> Result<()> {
     };
     let port: u16 = port.parse()?;
     ensure!(port != 0, "Invalid port");
+    if let [command, target] = rest
+        && command == "--repair"
+    {
+        let path = env::current_dir()?.join(target);
+        let report = paper_archive::repair::repair(&path, cache, Some(port))?;
+        println!("{report}");
+        if report["status"] == "attention" {
+            std::process::exit(2);
+        }
+        return Ok(());
+    }
     if rest.is_empty() {
         return download::serve(cache, Some(port));
     }

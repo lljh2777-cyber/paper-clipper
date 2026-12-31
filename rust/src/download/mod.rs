@@ -69,14 +69,14 @@ fn valid_image(mime: &str, tiff: bool, bytes: &[u8]) -> bool {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Request {
-    url: String,
-    max_bytes: usize,
-    timeout: u64,
-    tiff: bool,
+    pub(crate) url: String,
+    pub(crate) max_bytes: usize,
+    pub(crate) timeout: u64,
+    pub(crate) tiff: bool,
     // The caller computes the shared, privacy-filtered key. No source URLs
     // or redirect locations are written to the cache.
-    cache_key: Option<String>,
-    expected_hash: Option<String>,
+    pub(crate) cache_key: Option<String>,
+    pub(crate) expected_hash: Option<String>,
 }
 
 pub struct Image {

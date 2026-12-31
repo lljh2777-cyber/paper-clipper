@@ -93,9 +93,14 @@ pub fn decoded(raw: &str) -> Result<String> {
     Ok(percent_decode_str(raw).decode_utf8()?.into_owned())
 }
 
-pub fn doi(value: &str) -> Result<String> {
+pub fn literal_doi(value: &str) -> Result<String> {
     static DOI: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r##"^10\.[0-9]{4,9}/[^\s<>"#?]+$"##).unwrap());
+    ensure!(DOI.is_match(value), "Invalid DOI");
+    Ok(value.to_lowercase())
+}
+
+pub fn doi(value: &str) -> Result<String> {
     static RESOLVER: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)^https?://(?:dx\.)?doi\.org/([^?#]+)").unwrap());
     let raw = value.trim();
@@ -109,8 +114,7 @@ pub fn doi(value: &str) -> Result<String> {
     } else {
         decoded(raw)?
     };
-    ensure!(DOI.is_match(&canonical), "Invalid DOI");
-    Ok(canonical.to_lowercase())
+    literal_doi(&canonical)
 }
 
 pub fn paper_doi(meta: &Value) -> Result<Option<String>> {

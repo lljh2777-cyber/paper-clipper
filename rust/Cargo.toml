@@ -3,12 +3,15 @@ resolver = "3"
 
 [package]
 name = "paper-archive"
+default-run = "paper-archive"
 version = "0.1.0"
 edition = "2024"
 publish = false
 
 [dependencies]
 anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+getrandom = "0.4"
 httpdate = "1"
 percent-encoding = "2"
 pulldown-cmark = { version = "0.13", default-features = false }

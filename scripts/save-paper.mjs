@@ -10,9 +10,9 @@ import { canonicalUrl } from './paper-metadata.mjs';
 import { classifyQuery, resolvePaper } from './resolve-paper.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const common = ['output-dir', 'vault', 'papers-dir', 'archive-layout', 'download-assets', 'image-quality', 'overwrite', 'min-words', 'require-section', 'timeout'];
+const common = ['output-dir', 'template', 'vault', 'papers-dir', 'archive-layout', 'download-assets', 'image-quality', 'overwrite', 'min-words', 'require-section', 'timeout'];
 const browser = ['fetch', 'profile', 'login', 'headed', 'wait-for', 'settle'];
-const usage = `Usage: node scripts/save-paper.mjs "<title | DOI | URL>" [options]
+export const usage = `Usage: node scripts/save-paper.mjs "<title | DOI | URL>" [options]
 
 Resolve a journal article or preprint, then reuse the existing HTML-to-Markdown pipeline.
 stdout is one JSON result; progress goes to stderr. No AI or PDF conversion.
@@ -56,11 +56,11 @@ function forward(values, names) {
 	return args;
 }
 
-export function parseOptions(args) {
+export function parseOptions(args, { allowTemplate = false } = {}) {
 	const { values, positionals, tokens } = parseArgs({ args, allowPositionals: true, tokens: true, options: {
 		...browserFlags, 'output-dir': { type: 'string', short: 'o' }, vault: { type: 'string' }, 'papers-dir': { type: 'string' }, 'archive-layout': { type: 'string' },
 		'download-assets': { type: 'boolean', default: false }, overwrite: { type: 'boolean', default: false },
-		'image-quality': { type: 'string' },
+		'image-quality': { type: 'string' }, ...(allowTemplate && { template: { type: 'string' } }),
 		'min-words': { type: 'string', default: '1000' }, 'require-section': { type: 'string', multiple: true, default: [] },
 		fetch: { type: 'string' }, html: { type: 'string' }, mailto: { type: 'string' },
 		'resolve-only': { type: 'boolean', default: false }, 'resolve-timeout': { type: 'string', default: '15000' }, help: { type: 'boolean', short: 'h' },
@@ -82,7 +82,7 @@ export function parseOptions(args) {
 	return { query: input.query, resolveOnly: values['resolve-only'], resolveTimeout, mailto: values.mailto, htmlPath, outputDir, forwardArgs };
 }
 
-function outcome(result) {
+export function outcome(result) {
 	const item = result.report.items[0];
 	const common = { clipReport: result.reportPath, conversion: item, output: null, saved: false };
 	if (item?.archive?.status === 'archived') return { ...common, status: 'saved', exitCode: 0, saved: true, output: item.archive.output };
@@ -95,14 +95,28 @@ function outcome(result) {
 	return { ...common, status: 'failed', exitCode: 1, error: 'Pipeline returned no accepted paper.' };
 }
 
+export async function preflightSave(options) {
+	const preflight = clipOptions([options.htmlPath ?? 'https://example.com/preflight', ...options.forwardArgs]);
+	if (preflight.archive) await validateVaultDestination(preflight.archive, [preflight.outputDir]);
+	if (options.htmlPath && !(await lstat(options.htmlPath)).isFile()) throw new Error('--html must be a regular exported HTML file.');
+}
+
+export async function conversionConfig(options, selected) {
+	if (options.htmlPath && !selected.doi) {
+		const pair = await readExportPair(options.htmlPath);
+		if (canonicalUrl(pair.url) !== canonicalUrl(selected.url)) throw new Error('Exported page URL does not match the requested URL. Use the confirmed DOI to handle legitimate publisher redirects.');
+	}
+	const config = clipOptions([options.htmlPath ?? selected.url, ...options.forwardArgs]);
+	config.config.expectedDoi = selected.doi ?? undefined;
+	return config;
+}
+
 export async function savePaper(options, { resolve = resolvePaper, runClip = clip } = {}) {
 	const report = { schemaVersion: 1, query: options.query, startedAt: new Date().toISOString(), status: 'failed', saved: false, output: null,
 		limitations: ['Content checks do not prove full-text completeness.', 'Title matching is limited to the returned Crossref journal article and preprint candidates.', 'Existing Vault notes are not overwritten or revalidated.'] };
 	let reportPath;
 	try {
-		const preflight = clipOptions([options.htmlPath ?? 'https://example.com/preflight', ...options.forwardArgs]);
-		if (preflight.archive) await validateVaultDestination(preflight.archive, [preflight.outputDir]);
-		if (options.htmlPath && !(await lstat(options.htmlPath)).isFile()) throw new Error('--html must be a regular exported HTML file.');
+		await preflightSave(options);
 		if (!options.resolveOnly) {
 			const parent = path.join(options.outputDir, '_papers');
 			await mkdir(parent, { recursive: true });
@@ -120,12 +134,7 @@ export async function savePaper(options, { resolve = resolvePaper, runClip = cli
 			report.nextStep = 'Resolution only: no article was fetched or saved.';
 		} else {
 			const selected = resolution.selected;
-			if (options.htmlPath && !selected.doi) {
-				const pair = await readExportPair(options.htmlPath);
-				if (canonicalUrl(pair.url) !== canonicalUrl(selected.url)) throw new Error('Exported page URL does not match the requested URL. Use the confirmed DOI to handle legitimate publisher redirects.');
-			}
-			const config = clipOptions([options.htmlPath ?? selected.url, ...options.forwardArgs]);
-			config.config.expectedDoi = selected.doi ?? undefined;
+			const config = await conversionConfig(options, selected);
 			if (reportPath) await writeFile(reportPath, JSON.stringify({ ...report, status: 'capturing' }, null, 2) + '\n');
 			Object.assign(report, outcome(await runClip(config)));
 			const assets = report.conversion?.assets;

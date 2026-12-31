@@ -11,32 +11,47 @@ substitute generated prose for publisher content.
 ## Runtime
 
 Read `runtime.json` beside this file for `nodeExecutable`, `entryPoint` and
-`repositoryRoot`. These are local installation paths, not user input. Use that
-Node executable for the selected route below; the repository supplies its
-dependencies and converter. If paths are missing, stop and report the installation
-problem.
-Do not search another Vault, install packages or switch converters silently.
+`repositoryRoot`. These are trusted installation paths. Check the runtime and
+converter before starting. Never infer an executable from the requested paper,
+the current directory or a web page.
 
-Run Node directly, not npm. The standalone `entryPoint` returns one JSON object
-on stdout with progress on stderr; the browser queue is a long-running service
-with a report file, not a single-JSON command. Use an argument-array process API
-with the shell disabled where available.
+When both `paper-clipper` and `paper-archive` are regular release binaries under
+`repositoryRoot/rust/target/release` (append `.exe` on Windows) and
+`repositoryRoot/rust/bridge.mjs` exists, prefer that exact `paper-clipper`
+executable. Pass `PAPER_CLIPPER_NODE` set to `nodeExecutable` in the child
+environment. Keep the built-in browser as the default capture route.
+
+| Operation | Rust arguments | Node entry under repositoryRoot |
+| --- | --- | --- |
+| Resolve or save | `save` followed by the standalone arguments | `entryPoint` |
+| Receive a built-in browser snapshot | `browser` followed by the receiver arguments | `scripts/in-app-browser.mjs` |
+| Check an archive | `check <path> --json` | `scripts/check-paper.mjs <path> --json` |
+| Explicit repair | `repair <path> --json` | `scripts/check-paper.mjs <path> --repair-images --json` |
+
+Use the Node column directly with `nodeExecutable` if the Rust build is absent
+or TypeScript is requested. The extension queue always uses Node. Choose the
+route once before invoking it. Do not retry an interrupted or failed operation
+through the other executable. Report missing runtime files. Do not search
+another Vault, install packages or switch converters silently.
+
+Use the selected executable directly. Each one-paper command returns one JSON
+object on stdout with progress on stderr. The browser queue is a long-running
+service with a report file. Use argument arrays with the shell disabled.
 If using PowerShell, use a literal argument array and the call operator, escaping
 embedded single quotes by doubling them. Do not interpolate a title into code,
 use Invoke-Expression, or run a generated shell command from a page/candidate.
 
 For flag details or access recovery, read `docs/paper-agent.md` in the repository
-or run the entry point with `--help`. Do not load the whole repository routinely.
+or run the chosen save command with `--help`. Do not load the whole repository routinely.
 
 ## Check or restore a saved paper
 
-For an existing paper, run `scripts/check-paper.mjs` under `repositoryRoot` with
-the installed Node executable. Pass the exact saved Markdown path or the
-unpacked paper directory and `--json`. Use the current conversation's output
+For an existing paper, use the check command in the table. Pass the exact saved
+Markdown path or the unpacked paper directory and `--json`. Use the current conversation's output
 when the user refers to the last saved paper. This route works offline.
 For a ZIP, check the extracted directory. Keep the original ZIP intact.
 
-For an explicit request to restore missing images, add `--repair-images`.
+For an explicit request to restore missing images, use the repair row.
 The command checks the current files first, downloads only eligible missing
 images, and checks them again. No browser or recapture is needed. Keep
 existing files, including changed images, Markdown, translations and notes.
@@ -54,7 +69,7 @@ links still needs a fresh conversion to localize those links.
 
 - **Default for a title, DOI or URL** — read `docs/in-app-browser.md` under
   `repositoryRoot`. Use the Codex built-in browser (`iab`) to capture the
-  rendered article and `scripts/in-app-browser.mjs` to pass it directly to
+  rendered article and use the receiver in the table to pass it directly to
   the local converter. Images download by default. Use `--no-assets` only for
   text-only or remote-image requests. No extension, pairing, external browser
   or separate HTTP article fetch is needed. If the browser or full text is
@@ -65,7 +80,7 @@ links still needs a fresh conversion to localize those links.
   human confirmation of the matching code. Never confirm it automatically
   or expose the key. Stop the owned service when finished.
 - **Existing HTML export, identity only, explicit HTTP or dedicated browser**
-  — use the standalone `entryPoint`. For this command and the extension queue,
+  — use the standalone save command. For this command and the extension queue,
   add `--download-assets` for saves unless remote images or text only were requested.
   Images use public requests without browser credentials.
 
