@@ -1,0 +1,12 @@
+[package]
+name = "paper-markdown"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+html5gum = { version = "0.8", default-features = false }
+serde_json = "1"

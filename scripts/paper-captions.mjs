@@ -35,11 +35,12 @@ export function checkFigureCaptions(html, markdown, url) {
 	const publisher = /(^|\.)nature\.com$/.test(host) ? 'nature' : springerNatureHost.test(host) ? 'springer-nature' : /(^|\.)cell\.com$/.test(host) ? 'cell' : null;
 	if (!publisher) return { ...result, reason: 'unsupported-publisher' };
 	result.publisher = publisher;
-	result.expected = parseHTML(html).document.querySelectorAll(legendSelector(publisher)).length;
+	const source = typeof html === 'string' ? parseHTML(html).document : html;
+	result.expected = source.querySelectorAll(legendSelector(publisher)).length;
 	if (!result.expected) return { ...result, reason: 'no-supported-legends' };
 	try {
 		// Marked normalizes line endings; this public check does not expose offsets.
-		const audit = auditSourceLegends(html, markdown.replace(/\r\n?/g, '\n'), url, publisher);
+		const audit = auditSourceLegends(source, markdown.replace(/\r\n?/g, '\n'), url, publisher);
 		return { ...result, status: audit.passed ? 'passed' : 'failed', matched: audit.expected - audit.missing,
 			failed: audit.missing, figures: audit.figures };
 	} catch (error) {
@@ -48,15 +49,14 @@ export function checkFigureCaptions(html, markdown, url) {
 }
 
 export function auditNatureLegends(html, markdown, url) {
-	return auditSourceLegends(html, markdown, url, 'nature');
+	return auditSourceLegends(parseHTML(html).document, markdown, url, 'nature');
 }
 
 const legendSelector = publisher => publisher === 'cell'
 	? 'figure.graphic figcaption .figure__caption__text__content'
 	: 'figure .c-article-section__figure-description';
 
-function auditSourceLegends(html, markdown, url, publisher) {
-	const source = parseHTML(html).document;
+function auditSourceLegends(source, markdown, url, publisher) {
 	const body = bodyOnly(markdown);
 	const article = new URL(url);
 	const definitions = new Set([...body.matchAll(/^\[\^(\d+)\]:\s*\S/gm)].map(match => match[1]));

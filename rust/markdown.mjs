@@ -1,0 +1,25 @@
+// Only the optional Node conversion worker loads this local, import-free module.
+export function proseRenderer(wasm, reference) {
+	const { memory, paper_input, paper_render, paper_output } =
+		new WebAssembly.Instance(new WebAssembly.Module(wasm)).exports;
+	const decoder = new TextDecoder('utf-8', { fatal: true });
+	return (html, url) => {
+		const original = () => ({ markdown: reference(html, url), blocks: 0, bytes: 0 });
+		const length = Buffer.byteLength(html);
+		const address = paper_input(length);
+		if (!address) return original();
+		Buffer.from(memory.buffer, address, length).write(html);
+		const size = paper_render();
+		if (!size) return original();
+		// Re-read the buffer after Rust allocations, which may grow Wasm memory.
+		const output = new Uint8Array(memory.buffer, paper_output(), size);
+		const [reduced, parts, blocks, bytes] = JSON.parse(decoder.decode(output));
+		const rendered = reference(reduced, url);
+		let seen = 0;
+		const markdown = rendered.replace(/PCPROSEBLOCK(\d+)END/g, (token, id) =>
+			id === String(seen) && seen < parts.length ? parts[seen++] : token);
+		// If the renderer moved or dropped a marker, use the original fragment.
+		if (seen !== parts.length || markdown.includes('PCPROSEBLOCK')) return original();
+		return { markdown, blocks, bytes };
+	};
+}

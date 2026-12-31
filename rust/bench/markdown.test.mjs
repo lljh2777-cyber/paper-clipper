@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { test } from 'node:test';
+import { parseHTML } from 'linkedom';
+import { proseRenderer } from '../markdown.mjs';
+
+globalThis.window = globalThis;
+globalThis.document = parseHTML('<!doctype html><html></html>').document;
+globalThis.DOMParser = class { parseFromString(html) { return parseHTML(html).document; } };
+const require = createRequire(import.meta.url);
+const { createMarkdownContent } = require('../../node_modules/defuddle/dist/index.full.js');
+const wasm = readFileSync(new URL('../target/wasm32-unknown-unknown/release/paper_markdown.wasm', import.meta.url));
+const render = proseRenderer(wasm, createMarkdownContent);
+const url = 'https://example.org/article';
+
+function compare(html) {
+	const { markdown, blocks } = render(html, url);
+	assert.equal(markdown, createMarkdownContent(html, url), html.slice(0, 180));
+	return blocks;
+}
+
+test('Rust renders adjacent headings, paragraphs, text styles, links and superscripts', () => {
+	const html = '<article><H2>方法</H2> <p>α &amp; β [1] 10<sup>2</sup></p> <p>CO<sub>2</sub> and ' +
+		'<strong>bold</strong> or <em>italic</em>. <a href="https://example.org/a(b)">A link</a></p></article>';
+	assert.equal(compare(html), 3);
+});
+
+test('mixed content preserves references, tables, figures and math', () => {
+	for (const fragment of [
+		'<p>We observed &gt;500 genes and &lt;6 samples.</p>',
+		'<p><sup id="fnref:8"><a href="#fn:8">8</a></sup> m<sup>2</sup></p>',
+		'<p><a href="#fnref:2">Back</a></p>',
+		'<div class="callout" data-callout="note"><p>First</p><p>Second</p></div>',
+		'<p><math><mi>x</mi><mo>=</mo><mn>3</mn></math></p>',
+		'<figure><img alt="A" src="https://example.org/a.png"><figcaption>Figure 1.</figcaption></figure>',
+		'<table><tr><td><p>One</p></td><td>Two</td></tr></table>',
+		'<ul><li><p>List</p></li></ul>', '<blockquote><p>Quote</p></blockquote>',
+		'<pre><code>let x = 1;</code></pre>', '<p><strong>outer <i>inner</i></strong></p>',
+		'<p><a href="https://example.org/" title="X">Link title</a></p>',
+	]) assert.equal(compare('<main><p>Start</p>' + fragment + '<p>End</p></main>'), 2);
+});
+
+test('inline escaping, whitespace and non-ASCII remain byte identical', () => {
+	for (const text of ['粒子 Ω 🧪', 'x_y * z [1] \\a', 'A  B\n C\tD', 'a <b>b</b> c', 'α\u00a0β',
+		'2019. Numbered', '## not a heading', '&lt;script&gt;', 'a&#62;b', 'A &amp; B',
+		'a <i>space </i>b', 'Dr. <a href="#ref">1</a>!', '<em>a</em> <strong>b</strong>',
+		'a <sup>−3</sup> &gt; x', 'a+b <sub>2</sub>', 'C#', 'x <a href="#q"> [1] </a> y',
+		'one&nbsp;two', 'a&nbsp;<em>b</em>', '<i>x</i>_y', '<b>a</b>-test', '<b>yes</b>_two',
+		'B&lt;tag&gt;', '&#65;-x', 'one &amp;# unknown', 'A&#45;z', 'x&#91;12&#93;']) {
+		compare('<main><p>Before.</p><p>' + text + '</p><p>After.</p></main>');
+	}
+});
+
+test('marker collisions, malformed input and unsupported markup retain the reference path', () => {
+	for (const html of ['<p>PCPROSEBLOCK0END</p>', '<p>unclosed', '<p>1. List</p>',
+		'<p>PCPROSE&#66;LOCK0END</p>', '<p>Line\r\nbreak</p>', '<article><p><img src="a.png"></p></article>']) {
+		assert.equal(compare(html), 0);
+	}
+	const oversized = 'x'.repeat(4 * 1024 * 1024 + 1);
+	const fallback = proseRenderer(wasm, html => html);
+	assert.equal(fallback(oversized, url).markdown, oversized);
+});

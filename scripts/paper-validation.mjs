@@ -64,7 +64,7 @@ export function archiveRequirements(saved = {}, current = {}) {
 export function assessPaper(html, markdown, url, checks, page = inspectHtml(html, url)) {
 	const figureCaptions = checkFigureCaptions(html, markdown, url);
 	const sourceSections = checkSourceSections(html, markdown, url);
-	const formulaPreservation = checkMathPreservation(parseHTML(html).document, markdown);
+	const formulaPreservation = checkMathPreservation(typeof html === 'string' ? parseHTML(html).document : html, markdown);
 	const paperIdentity = checks.expectedDoi ? assessPaperIdentity(html, checks.expectedDoi) : undefined;
 	const reviewStructure = assessReviewStructure(html, sourceSections, checks.minWords);
 	const quality = assessMarkdown(markdown, checks, { ...page, figureCaptions, sourceSections, formulaPreservation, paperIdentity, reviewStructure });
@@ -83,7 +83,7 @@ export function assessPaper(html, markdown, url, checks, page = inspectHtml(html
 
 function assessReviewStructure(html, source, minWords) {
 	if (source.publisher !== 'nature') return undefined;
-	const document = parseHTML(html).document;
+	const document = typeof html === 'string' ? parseHTML(html).document : html;
 	const types = [...document.querySelectorAll('head meta[name]')]
 		.filter(meta => meta.getAttribute('name').toLowerCase() === 'dc.type')
 		.map(meta => canonical(meta.getAttribute('content') ?? ''));

@@ -1,4 +1,5 @@
 import * as esbuild from 'esbuild';
+import { existsSync } from 'node:fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -30,13 +31,11 @@ const polyfillBanner = `
 })();
 `.trim();
 
-await esbuild.build({
-	entryPoints: [path.join(root, 'src/cli.ts')],
+const options = {
 	bundle: true,
 	platform: 'node',
 	target: 'node18',
 	format: 'cjs',
-	outfile: path.join(root, 'dist/cli.cjs'),
 	banner: {
 		js: polyfillBanner,
 	},
@@ -52,6 +51,14 @@ await esbuild.build({
 		'defuddle': path.join(defuddleDir, 'index.js'),
 	},
 	logLevel: 'info',
-});
+};
+
+await esbuild.build({ ...options, entryPoints: [path.join(root, 'src/cli.ts')], outfile: path.join(root, 'dist/cli.cjs') });
+
+// The independent Node export does not include the optional Rust worker.
+const worker = path.join(root, 'rust/worker.mjs');
+if (existsSync(worker)) {
+	await esbuild.build({ ...options, entryPoints: [worker], outfile: path.join(root, 'rust/target/paper-worker.cjs') });
+}
 
 console.log('CLI built successfully → dist/cli.cjs');

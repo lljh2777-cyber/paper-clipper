@@ -42,6 +42,8 @@ def main():
     parser.add_argument('baseline', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--rounds', type=int, default=3)
+    parser.add_argument('--conversion', action='store_true',
+                        help='Keep the Rust CLI and image worker fixed and vary only the article converter')
     args = parser.parse_args()
     require(1 <= args.rounds <= 10, 'Invalid rounds')
     corpus, baseline, output = (p.resolve() for p in (args.corpus, args.baseline, args.output))
@@ -58,21 +60,49 @@ def main():
         samples.append((case, capture, doi, ['/' + digest(r['url'].encode()) for r in paper]))
     output.mkdir(parents=True, exist_ok=False)
     engines = ['typescript', 'rust']
+    actions = ['convert', 'save'] if args.conversion else ['save', 'check', 'resolve']
     records, expected, requests = [], {}, []
     with fixture_server(bodies, requests) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         for i in range(args.rounds):
             for engine in engines:
                 rust = engine == 'rust'
-                env = dict(os.environ, PAPER_CLIPPER_IMAGE_ENGINE=engine, PAPER_CLIPPER_IMAGE_CACHE='off',
+                env = dict(os.environ, PAPER_CLIPPER_IMAGE_ENGINE='rust' if args.conversion else engine,
+                           PAPER_CLIPPER_IMAGE_CACHE='off',
                            PAPER_TEST_PORT=str(server.server_port),
                            NODE_OPTIONS=(os.environ.get('NODE_OPTIONS', '') + ' ' + OFFLINE).strip())
-                for action in ['save', 'check', 'resolve']:
+                if args.conversion:
+                    env['PAPER_CLIPPER_CONVERTER'] = engine
+                for action in actions:
                     elapsed, peak = 0, 0
+                    details = []
                     requests.clear()
                     for case, capture, doi, urls in samples:
                         dest = output / f'{engine}-{i}' / case['id']
-                        if action == 'check':
+                        if args.conversion:
+                            dest = dest / action
+                            start = len(requests)
+                            cmd = [CLI, 'save', doi, '--html', capture, '-o', dest]
+                            if action == 'save':
+                                cmd += ['--template', ROOT / 'scripts/in-app-paper.json', '--download-assets']
+                            result, ms, rss = measure_group(cmd, env)
+                            require(result['status'] == 'saved' and result['saved'], 'Unexpected conversion result')
+                            paper = dest / 'paper.md'
+                            sidecar = json.loads((dest / 'paper.md.report.json').read_bytes())
+                            attempt = sidecar['attempts'][-1]
+                            stats = attempt.get('converter', {'engine': 'typescript'})
+                            require(stats['engine'] == engine, 'Wrong converter')
+                            raw = Path(attempt['markdown']).read_bytes()
+                            require(result['conversion']['quality']['passed'], 'Quality check failed')
+                            if action == 'save':
+                                require(Counter(requests[start:]) == Counter(urls), 'Unexpected image requests')
+                                value = signature(result, case, dest)
+                            else:
+                                require(paper.read_bytes() == raw, 'Unrequested template change')
+                                value = digest(raw)
+                            value = (value, digest(raw), attempt['quality'])
+                            details.append(dict(id=case['id'], ms=ms, peakBytes=rss, converter=stats))
+                        elif action == 'check':
                             cmd = [CLI, 'check'] if rust else ['node', 'scripts/check-paper.mjs']
                             result, ms, rss = measure([*cmd, baseline / case['paths']['extension'], '--json'])
                             value = result
@@ -93,19 +123,21 @@ def main():
                         peak = max(peak, rss)
                     require(len(requests) == (len(routes) if action == 'save' else 0), 'Unexpected request count')
                     records.append(dict(engine=engine, action=action, round=i+1, ms=elapsed, peakBytes=peak,
-                                        requests=len(requests)))
+                                        requests=len(requests), **({'cases': details} if args.conversion else {})))
                     print(i + 1, engine, action, round(elapsed, 1), round(peak/2**20, 1), flush=True)
             engines.reverse()
         server.shutdown()
     summary = {}
     for name in engines:
         summary[name] = {}
-        for action in ['save', 'check', 'resolve']:
+        for action in actions:
             rows = [row for row in records if row['engine'] == name and row['action'] == action]
             summary[name][action] = dict(medianMs=statistics.median(r['ms'] for r in rows),
                                          peakMiB=max(r['peakBytes'] for r in rows) / 2**20)
     result = dict(status='passed', rounds=args.rounds, papers=len(samples), images=len(routes),
                   summary=summary, measurements=records)
+    if args.conversion:
+        result['mode'] = 'conversion'
     (output / 'results.json').write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
 
 

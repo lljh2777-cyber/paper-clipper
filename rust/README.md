@@ -59,6 +59,55 @@ $clip = '.\rust\target\release\paper-clipper.exe'
   indicates success, 1 a failure, 2 a result requiring attention and 3 an
   unresolved choice or existing output. Inspect `status` and `saved` for saves.
 
+## HTML and Markdown conversion
+
+The optional `paper-markdown` crate runs locally as WebAssembly inside a Node
+worker. From the repository root, install the target once, then build the
+module and the worker alongside the native binaries.
+
+```sh
+rustup target add wasm32-unknown-unknown --toolchain stable
+cargo build --manifest-path rust/Cargo.toml --locked --release -p paper-markdown --target wasm32-unknown-unknown
+node scripts/build-cli.mjs
+```
+
+Run the CLI build again when changing the shared TypeScript conversion code.
+The worker lives at `rust/target/paper-worker.cjs` and loads
+`rust/target/wasm32-unknown-unknown/release/paper_markdown.wasm`.
+The browser extension uses its existing converter without loading this module.
+
+| PAPER_CLIPPER_CONVERTER | Behavior |
+| --- | --- |
+| `auto` | Default for Rust save and browser commands. Use the worker when both artifacts exist. |
+| `typescript` | Default for the Node commands. Run the existing CLI converter per template. |
+| `rust` | Require both artifacts for the built-in templates. Report a missing build at conversion time. |
+
+The image engine has a separate setting. Custom template files and template
+directories retain the original converter. The built-in templates share a
+single Defuddle extraction, a single Markdown rendering and the read-only
+source document for content checks. The minimal note and final note each
+pass their own quality gate before images or Vault writes.
+
+The module parses the extracted HTML fragment with html5gum. It renders
+supported paragraphs, headings and simple inline markup, then passes the
+remaining HTML through the existing renderer. Formulae, tables, figures and
+rich citations keep their existing rules. If the renderer cannot restore the
+original order of the prose blocks, it converts the unmodified fragment.
+Fragments over 4 MiB and unsupported structures also keep the original rules.
+This fallback only processes data in memory and never repeats a download.
+The conversion attempt in `paper.md.report.json` includes the number of
+blocks handled by Rust, their input bytes and the full extracted fragment size.
+
+From the `rust` directory, verify the module with the stable toolchain.
+
+```sh
+cargo fmt -p paper-markdown --check
+cargo test --locked -p paper-markdown
+cargo clippy --locked -p paper-markdown --all-targets -- -D warnings
+cargo clippy --locked -p paper-markdown --target wasm32-unknown-unknown -- -D warnings
+node --test bench/markdown.test.mjs
+```
+
 ## Offline archive commands
 
 Run these examples from the repository root after a release build.
@@ -164,7 +213,18 @@ pass only its run directory to `cli-parity.mjs`.
 ```sh
 node rust/bench/cli-parity.mjs output/paper-parity/run-EXAMPLE output/publisher-corpus
 python3 rust/bench/cli.py output/publisher-corpus output/paper-parity/run-EXAMPLE output/cli-comparison --rounds 3
+python3 rust/bench/cli.py output/publisher-corpus output/paper-parity/run-EXAMPLE output/conversion-comparison --conversion --rounds 3
 ```
+
+The `--conversion` benchmark keeps the same native CLI and image worker for
+both runs and selects the TypeScript or WebAssembly conversion path. It times
+a single-template conversion with remote links and a two-template save with
+local images using the browser template. The latter includes replayed image
+transfers. Both start from retained HTML and include process startup, checks
+and disk writes. Neither measures browser navigation or live publisher latency.
+It verifies the exact intermediate Markdown and quality reports as well as the
+final normalized note and image hashes. Each round records per-paper timings,
+peak memory and prose coverage in `results.json`.
 
 The parity test compares both capture commands, check reports and missing-file
 repairs against Chrome, Node and Skill saves. The benchmark requires `psutil`.

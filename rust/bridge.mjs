@@ -6,6 +6,9 @@ import { classifyQuery, resolvePaper } from '../scripts/resolve-paper.mjs';
 import * as save from '../scripts/save-paper.mjs';
 import * as browser from '../scripts/in-app-browser.mjs';
 
+// A checkout without the optional WebAssembly build retains the Node CLI.
+process.env.PAPER_CLIPPER_CONVERTER ??= 'auto';
+
 let options, config;
 async function request({ op, mode, args, resolution }) {
 	switch (op) {

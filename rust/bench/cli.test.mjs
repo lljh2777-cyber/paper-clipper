@@ -89,6 +89,21 @@ test('save uses a validated export, enforces identity and protects an existing n
 	assert.equal(saved.status, 'saved');
 	assert.deepEqual(JSON.parse(await readFile(saved.reportPath, 'utf8')), saved);
 	const note = await readFile(saved.output);
+	const attempt = JSON.parse(await readFile(saved.output + '.report.json', 'utf8')).attempts.at(-1);
+	if (process.env.PAPER_CLIPPER_CONVERTER === 'rust') {
+		assert.equal(attempt.converter.engine, 'rust');
+		assert.ok(attempt.converter.blocks > 0 && attempt.converter.bytes > 0);
+	}
+	const reference = invoke(['save', doi, '--html', file, '-o', 'reference'], 0,
+		{ PAPER_CLIPPER_CONVERTER: 'typescript' });
+	assert.deepEqual(await readFile(reference.output), note);
+	assert.deepEqual(reference.conversion.quality, saved.conversion.quality);
+	assert.equal(JSON.parse(await readFile(reference.output + '.report.json', 'utf8')).attempts.at(-1).converter, undefined);
+	const custom = join(tmp, 'title-only.json');
+	await writeFile(custom, JSON.stringify({ noteNameFormat: '{{title}}', properties: [], noteContentFormat: '{{title}}' }), { flag: 'wx' });
+	const incomplete = invoke(['save', doi, '--html', file, '--template', custom, '-o', 'custom'], 2);
+	assert.equal(incomplete.status, 'incomplete');
+	assert.equal(incomplete.output, null);
 	assert.equal(invoke(['save', doi, ...args], 3).status, 'existing-unverified');
 	assert.equal(invoke(['save', '10.1234/wrong', ...args, '--overwrite'], 2).status, 'incomplete');
 	assert.deepEqual(await readFile(saved.output), note);

@@ -17,7 +17,8 @@ local Codex Skill, installation instructions, limitations and validation results
 
 The optional [Rust CLI](rust/README.md#paper-clipper-commands) resolves identifiers,
 saves articles through the shared Node converter, checks saved papers offline
-and restores eligible missing images. A separate archive tool copies Chrome
+and restores eligible missing images. Its [WebAssembly renderer](rust/README.md#html-and-markdown-conversion)
+can process prose and reuse one extraction for both built-in templates. A separate archive tool copies Chrome
 paper folders and creates ZIP files. Existing Node commands and the Chrome
 extension work without Rust.
 

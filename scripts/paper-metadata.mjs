@@ -7,7 +7,7 @@ const clean = value => String(value ?? '').replace(/\s+/g, ' ').trim();
 export function assessPaperIdentity(html, expectedDoi) {
 	const expected = normalizeDoi(expectedDoi);
 	if (!expected) throw new Error('An expected DOI is required for identity verification.');
-	const document = parseHTML(html).document;
+	const document = typeof html === 'string' ? parseHTML(html).document : html;
 	const values = [...document.querySelectorAll('meta[content]')].filter(meta => {
 		const name = (meta.getAttribute('name') || meta.getAttribute('property') || '').toLowerCase();
 		return isDoiField(name, meta.getAttribute('content'));

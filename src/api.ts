@@ -180,7 +180,13 @@ export function matchTemplate(templates: Template[], url: string, schemaOrgData?
  * - Writing the output (file, vault API, etc.)
  */
 export async function clip(options: ClipOptions): Promise<ClipResult> {
-	const { html, url, template, documentParser, propertyTypes, parsedDocument } = options;
+	return prepareClip(options)(options.template);
+}
+
+// A single extraction can supply the verification template and the final
+// note. Keep each template's variables and selectors scoped to that render.
+export function prepareClip(options: Omit<ClipOptions, 'template'>, renderMarkdown = createMarkdownContent) {
+	const { html, url, documentParser, propertyTypes, parsedDocument } = options;
 
 	// Use pre-parsed document if provided, otherwise parse
 	const doc = parsedDocument ?? documentParser.parseFromString(html, 'text/html');
@@ -191,7 +197,7 @@ export async function clip(options: ClipOptions): Promise<ClipResult> {
 	const defuddleResult = defuddle.parse();
 
 	// Convert to markdown
-	const markdownContent = createMarkdownContent(defuddleResult.content, url);
+	const markdownContent = renderMarkdown(defuddleResult.content, url);
 	assertMathPreserved(doc as unknown as Document, markdownContent);
 
 	// Build template variables
@@ -214,7 +220,11 @@ export async function clip(options: ClipOptions): Promise<ClipResult> {
 		extractedContent: defuddleResult.variables,
 	});
 
-	// Create resolvers for selector variables
+	return (template: Template) => renderClip(template, { ...variables }, doc, url, propertyTypes);
+}
+
+async function renderClip(template: Template, variables: ClipResult['variables'], doc: DocLike,
+	url: string, propertyTypes?: Record<string, string>): Promise<ClipResult> {
 	const asyncResolver = createAsyncResolver(doc);
 
 	const compile = (text: string) =>

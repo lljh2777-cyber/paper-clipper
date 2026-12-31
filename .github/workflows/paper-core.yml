@@ -32,12 +32,18 @@ jobs:
           persist-credentials: false
       - name: Set up stable Rust
         run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+      - name: Set up the WebAssembly target for the HTML converter
+        run: rustup target add wasm32-unknown-unknown --toolchain stable
       - name: Check formatting
-        run: cargo fmt -p paper-archive --check
+        run: cargo fmt -p paper-archive -p paper-markdown --check
       - name: Run Clippy
-        run: cargo clippy --locked -p paper-archive --all-targets -- -D warnings
-      - name: Test archive integrity and file handling
-        run: cargo test --locked -p paper-archive
+        run: cargo clippy --locked -p paper-archive -p paper-markdown --all-targets -- -D warnings
+      - name: Check the WebAssembly interface
+        run: cargo clippy --locked -p paper-markdown --target wasm32-unknown-unknown -- -D warnings
+      - name: Test Markdown conversion, archive integrity and file handling
+        run: cargo test --locked -p paper-archive -p paper-markdown
+      - name: Build the WebAssembly prose renderer
+        run: cargo build --release --locked -p paper-markdown --target wasm32-unknown-unknown
       - name: Build and smoke-test the release CLI
         run: cargo run --locked --release -p paper-archive -- --help
       - name: Build the paper CLI and loopback replay worker
@@ -53,9 +59,11 @@ jobs:
       - name: Build the shared Markdown converter
         working-directory: .
         run: node scripts/build-cli.mjs
-      - name: Check the paper CLI and compare both image engines on loopback
+      - name: Compare Markdown and verify the paper CLI and both image engines on loopback
         working-directory: .
-        run: node --test rust/bench/transfers.test.mjs rust/bench/cli.test.mjs
+        env:
+          PAPER_CLIPPER_CONVERTER: rust
+        run: node --test rust/bench/transfers.test.mjs rust/bench/cli.test.mjs rust/bench/markdown.test.mjs
 
   browser-queue:
     name: Browser queue / Chromium / synthetic

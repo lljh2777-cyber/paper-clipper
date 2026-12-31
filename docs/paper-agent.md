@@ -92,7 +92,11 @@ The examples below use the original Node entry point. In a checkout with both
 [Rust executables](../rust/README.md#paper-clipper-commands) built, the local
 Skill prefers `paper-clipper save` and `paper-clipper browser`. It uses the
 configured Node runtime for article conversion and the extension queue.
-Use the Node commands directly to select the TypeScript implementation.
+When the [Rust Markdown module](../rust/README.md#html-and-markdown-conversion)
+and its worker are built, the Rust commands reuse the extracted article for
+the two built-in templates. Set `PAPER_CLIPPER_CONVERTER=typescript` to select
+the original converter independently of the image engine. Direct Node calls
+use the TypeScript converter by default.
 
 Run these commands from the repository root.
 Build the existing converter once after converter source changes:

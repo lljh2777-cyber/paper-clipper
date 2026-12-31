@@ -73,6 +73,9 @@ async function verify(sample, baseline, original, dest) {
 		for (const name of ['extension', 'cli', 'skill']) await compareCheck(join(original, baseline.paths[name]), port);
 		const flags = sample.quality === 'hd-original' ? [] : ['--image-quality', sample.quality];
 		const capture = join(original, baseline.paths.skill, 'capture/paper.html');
+		const reference = (await data(join(original, baseline.paths.skill, 'paper.md.report.json'))).attempts.at(-1);
+		const expected = await readFile(reference.markdown);
+		const conversion = {};
 		const paths = {};
 		for (const mode of ['save', 'browser']) {
 			const dir = join(dest, mode);
@@ -82,6 +85,11 @@ async function verify(sample, baseline, original, dest) {
 				mode === 'browser' ? sample : undefined);
 			assert.equal(result.status, 'saved', result.error ?? result.status);
 			assert.equal(result.conversion.quality.paperIdentity.status, 'passed');
+			const attempt = (await data(result.output + '.report.json')).attempts.at(-1);
+			assert.ok((await readFile(attempt.markdown)).equals(expected), mode + ' extracted Markdown differs');
+			assert.deepEqual(attempt.quality, reference.quality, mode + ' quality checks differ');
+			if (process.env.PAPER_CLIPPER_CONVERTER === 'rust') assert.equal(attempt.converter?.engine, 'rust');
+			conversion[mode] = attempt.converter ?? { engine: 'typescript' };
 			assert.deepEqual(await data(result.reportPath), result);
 			assert.deepEqual(calls.splice(0).sort(), [...routes.keys()].sort(), 'Unknown or repeated download');
 			const saved = await inspectSave(dirname(result.output), { markers: sample.markers });
@@ -107,7 +115,7 @@ async function verify(sample, baseline, original, dest) {
 		const checked = await compareCheck(copy, port);
 		assert.deepEqual(await repair(), checked);
 		assert.equal(calls.length, requests);
-		return { id: baseline.id, paths, images: baseline.files.length, restored: restored.length,
+		return { id: baseline.id, paths, conversion, images: baseline.files.length, restored: restored.length,
 			unavailable: unavailable.length, bodySha256: baseline.article.bodySha256, status: 'passed' };
 	});
 }
