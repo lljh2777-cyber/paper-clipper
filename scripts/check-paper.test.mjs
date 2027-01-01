@@ -129,6 +129,20 @@ test('counts repeated labels and indices in captions separately and excludes tab
 	assert.equal(check(md.replace('Smith et al., 2020', 'Smith et al., 2021')).citations.state, 'attention');
 });
 
+test('shared figure files require one image link per placement without masking missing distinct images', () => {
+	const check = (second, md) => {
+		const { document } = parseHTML('<html><body><article><figure><img src="a.png"></figure>' +
+			'<figure><img ' + second + '></figure></article></body></html>');
+		return inspectContent(document, 'https://publisher.example/article', md).figures;
+	};
+	const link = '![](images/image-1.png)';
+	const both = link + '\n\n' + link;
+	assert.deepEqual(check('src="a.png"', both), { state: 'pass', expected: 2, matched: 2, actual: 2 });
+	assert.equal(check('src="a.png"', link).state, 'attention');
+	assert.equal(check('src="b.png"', both).state, 'attention');
+	assert.equal(check('src="a.png" data-src="b.png"', both).state, 'attention');
+});
+
 test('a 320 px preview returned for the large variant stays readable but requires HD review', async () => {
 	const preview = Buffer.from(png);
 	preview.writeUInt32BE(320, 16);

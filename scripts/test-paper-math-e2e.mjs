@@ -211,6 +211,8 @@ try {
 		assert.equal(cellChecks.stages[stage].captions.status, 'passed');
 	}
 	assert.equal(cellChecks.preservation, 'passed-within-scope');
+	assert.equal(cellChecks.integrity.metrics.figures.matched, 2);
+	assert.equal(cellChecks.images.downloaded, 1);
 	assert.equal(cellChecks.completeness, 'not-assessed');
 	const cellSaved = strFromU8(cellArchive[Object.keys(cellArchive).find(key => key.endsWith('/paper.md'))]);
 	assert.match(cellSaved, /Chen, 2025 <sup><a href="#fn:2">2<\/a><\/sup>/);

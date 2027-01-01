@@ -172,8 +172,13 @@ function checkFigures(root, view, report) {
 	const captions = figures.flatMap(node => all(node, 'figcaption, .caption, .figcaption, .obj_head, .c-article-section__figure-description'))
 		.map(node => plain(sourceText(node))).filter(Boolean);
 	record(report, 'captions', retained(captions, view.words));
+	const assets = new Set();
 	const numbered = figures.map(node => {
-		const label = node.querySelector('img').getAttribute('alt') ?? '';
+		const image = node.querySelector('img');
+		const src = image.getAttribute('data-viewer-src') || image.getAttribute('data-src') ||
+			image.getAttribute('data-srcset') || image.getAttribute('srcset') || image.getAttribute('src');
+		assets.add(src && !/^(?:data|about):/i.test(src) ? src : image);
+		const label = image.getAttribute('alt') ?? '';
 		const title = (node.querySelector('.caption-number') ?? node.querySelector('figcaption, .caption, .figcaption, .obj_head, .fig-label'))?.textContent ?? '';
 		return (label.match(/^fig(?:ure)?\.?\s*(\d+)\b/i) ?? title.trim().match(/^fig(?:ure)?\.?\s*(\d+)\b/i))?.[1];
 	});
@@ -181,7 +186,10 @@ function checkFigures(root, view, report) {
 	const output = images.map(image => (image.alt.match(/^fig(?:ure)?\.?\s*(\d+)\b/i) ??
 		image.url.match(/\/Fig-(\d+)\./i))?.[1]);
 	const distinct = new Set(images.map(image => image.url));
-	const count = Math.min(distinct.size, figures.length);
+	// A shared source file still needs a link at each figure position. Repeated
+	// output links cannot compensate for distinct assets missing from the page.
+	const shared = figures.length - assets.size;
+	const count = Math.min(images.length, distinct.size + shared, figures.length);
 	const matches = occurrences(numbered.filter(Boolean), output.filter(Boolean));
 	const labeled = output.some(Boolean);
 	let index = 0;

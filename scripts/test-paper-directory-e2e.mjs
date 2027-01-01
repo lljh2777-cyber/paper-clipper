@@ -31,7 +31,8 @@ try {
 	const waitForImage = () => context.waitForEvent('request', request => request.url() === fullImage);
 	let imageGate;
 	await context.route('https://raw.githubusercontent.com/**', route => route.fulfill({ contentType: 'application/json', body: '{}' }));
-	await context.route('https://paper.example.org/**', route => route.fulfill({ contentType: 'text/html', body: '<html><head><title>Synthetic paper</title><meta name="citation_doi" content="10.1234/example"><meta name="citation_publication_date" content="2025-01-02"></head><body><article><h1>Synthetic paper</h1><p>' + 'Synthetic paper body. '.repeat(100) + '</p></article></body></html>' }));
+	const body = 'Synthetic paper body. '.repeat(100).trimEnd();
+	await context.route('https://paper.example.org/**', route => route.fulfill({ contentType: 'text/html', body: '<html><head><title>Synthetic paper</title><meta name="citation_doi" content="10.1234/example"><meta name="citation_publication_date" content="2025-01-02"></head><body><article><h1>Synthetic paper</h1><p>' + body + '</p></article></body></html>' }));
 	await context.route('https://images.example.org/**', route => route.fulfill({ contentType: 'image/png', body: png }));
 	await context.route(smallImage, route => route.fulfill({ contentType: 'image/png', body: thumbnail }));
 	await context.route(fullImage, async route => {
@@ -70,7 +71,7 @@ try {
 	popup.on('pageerror', error => errors.push(error.message));
 	await popup.waitForFunction(() => document.querySelector('#note-content-field')?.value.includes('Synthetic paper body.'));
 	assert.equal(await popup.locator('#paper-save-methods').isVisible(), false);
-	const markdown = `# English source\n\n![Figure](${smallImage})\n\nCaption.`;
+	const markdown = `# English source\n\n${body}\n\n![Figure](${smallImage})\n\nCaption.`;
 	await popup.locator('#note-name-field').fill('Synthetic paper');
 	await popup.locator('#note-content-field').fill(markdown);
 	const saveButton = folderButton(popup);
@@ -117,6 +118,8 @@ try {
 	assert.match(bundle.bibtex, /doi = \{10\.1234\/example\}/);
 	assert.match(bundle.bibtex, /year = \{2025\}/);
 	assert.equal(bundle.checks.changes.editor, 'changed');
+	assert.equal(bundle.checks.preservation, 'passed-within-scope');
+	assert.equal(bundle.checks.integrity.metrics.paragraphs.state, 'pass');
 	assert.equal(bundle.checks.artifact.value, bundle.metadata.sourceVersion.value);
 	assert.equal(bundle.metadata.acquisition.preservation, bundle.checks.preservation);
 	assert.match(bundle.original, /images\/image-1.png/);

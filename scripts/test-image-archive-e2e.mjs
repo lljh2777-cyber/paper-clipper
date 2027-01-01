@@ -210,10 +210,9 @@ try {
 	await popup.close();
 	await context.route('https://images.example.org/bad.png', route => route.fulfill({ contentType: 'image/png', body: png }));
 	await failed.page.locator('#retry-save').click();
-	// The reopened editor captured the caption whose paragraph structure was
-	// replaced above, outside this check's scope. Missing coverage is not a warning.
+	// Retrying restores both images, but the edited snapshot still omits the body and caption.
+	await reviewSaved(failed);
 	const retried = await readCompletedZip(worker, failed);
-	assert.equal(await worker.evaluate(async () => (await chrome.storage.session.get('paperSaveLastResult')).paperSaveLastResult.state), 'saved');
 	const retryZip = unzipSync(retried.bytes);
 	const retryImages = [];
 	marked.walkTokens(marked.lexer(strFromU8(retryZip[Object.keys(retryZip).find(name => name.endsWith('/paper.md'))])), token => {
@@ -222,6 +221,10 @@ try {
 	assert.deepEqual(retryImages, [{ text: 'Held', href: 'images/image-1.png' }, { text: 'x', href: 'images/image-2.png' }]);
 	assert.equal(heldRequests, 0);
 	const retryChecks = JSON.parse(strFromU8(retryZip[Object.keys(retryZip).find(name => name.endsWith('/checks.json'))]));
+	assert.equal(retryChecks.changes.editor, 'changed');
+	assert.equal(retryChecks.preservation, 'attention-required');
+	assert.equal(retryChecks.integrity.metrics.paragraphs.state, 'attention');
+	assert.equal(retryChecks.integrity.metrics.captions.state, 'attention');
 	assert.equal(retryChecks.images.transfer.hits, 1);
 	assert.equal(await countZipFiles(worker), beforeFailure + 1);
 	// Reopening the editor restores terminal feedback without persisting a manuscript.
