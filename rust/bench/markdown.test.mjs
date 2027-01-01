@@ -94,6 +94,50 @@ test('worker selectors match css-select, reading a class string once per list an
 	}
 });
 
+test('long selector lists use the target of combinators and respect negative and empty attributes', () => {
+	const selectors = require('../selector-cache.cjs');
+	const css = require('css-select');
+	const { document } = parseHTML('<article><div class="intro"><p>A</p></div><p>B</p><span>C</span></article>');
+	const adapter = {
+		isTag: node => node.nodeType === 1,
+		getName: node => node.localName,
+		getParent: node => node.parentNode,
+		getChildren: node => node.childNodes,
+		getSiblings: node => node.parentNode.childNodes,
+		hasAttrib: (node, name) => node.hasAttribute(name),
+		getAttributeValue: (node, name) => node.getAttribute(name) ?? undefined,
+	};
+	const options = { adapter, xmlMode: false };
+	const filler = Array.from({ length: 24 }, (_, i) => '.absent-' + i).join(',');
+	const [first, second] = document.querySelectorAll('p');
+	const article = document.querySelector('article');
+	const checks = [
+		'div.intro > P,div + p,article .target', 'P[data-x="a,b"],[Id="target" i],.Target',
+		'[data-x!="no"]', '[class=""]', ':not(p):not(div)', 'article > :is(span,p),div ~ .next',
+	].map(rule => {
+		const query = filler + ',' + rule;
+		return [rule, selectors.compile(query, options), css.compile(query, { ...options, cacheResults: false })];
+	});
+	const compareAll = () => {
+		for (const [rule, actual, expected] of checks) {
+			for (const node of [article, ...article.querySelectorAll('*'), first.firstChild]) {
+				assert.equal(actual(node), expected(node), rule);
+			}
+		}
+	};
+	compareAll();
+	first.parentNode.removeAttribute('class');
+	first.setAttribute('data-x', 'a,b');
+	second.id = 'TARGET';
+	second.className = 'next';
+	compareAll();
+	first.setAttribute('data-x', 'no');
+	article.append(first);
+	second.removeAttribute('id');
+	second.className = 'Target';
+	compareAll();
+});
+
 test('a valid but unrelated Wasm module cannot pose as the prose renderer', () => {
 	const emptyModule = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0);
 	assert.throws(() => proseRenderer(emptyModule, createMarkdownContent), /Incompatible/);
