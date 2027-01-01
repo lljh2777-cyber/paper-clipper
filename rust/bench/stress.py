@@ -47,16 +47,34 @@ def main():
         for count in args.counts:
             source, dest = output / f'inputs-{count}', output / f'saved-{count}'
             copies = repeat(samples, source, count)
-            result, ms, rss = measure_group(['node', DRIVER, 'batch', source, dest], env)
+            # Count only sequentially published notes. Avoid rescanning a growing
+            # directory or parsing the live checkpoint in the sampling thread.
+            notes = [dest / path.with_suffix('.md').name for _, path, _ in copies]
+            trend = []
+
+            def observe(resident):
+                completed = trend[-1]['completed'] if trend else 0
+                while completed < count and notes[completed].is_file():
+                    completed += 1
+                trend.append(dict(completed=completed, rssMiB=resident / 2**20))
+
+            result, ms, rss = measure_group(['node', DRIVER, 'batch', source, dest], env, observe=observe)
             require(result['count'] == count and not requests, 'Incomplete import or unexpected image request')
             [report] = (dest / '_imports').glob('run-*/report.json')
             batch = read(report)
-            require(batch['status'] == 'completed' and batch['counts']['success'] == count and
+            require(trend and batch['status'] == 'completed' and batch['discovered'] == count and
+                    batch['counts'] == dict(success=count, failed=0, skipped=0, incomplete=0) and
                     len(batch['items']) == count, 'Invalid final batch report')
-            for item, sample in zip(batch['items'], copies, strict=True):
-                require(Path(item['input']) == sample[1] and item['status'] == 'success', 'Invalid item')
+            for item, sample, note in zip(batch['items'], copies, notes, strict=True):
+                require(Path(item['input']) == sample[1] and Path(item['output']) == note and
+                        item['outputWritten'] and item['status'] == 'success', 'Invalid item')
+                saved = read(note.with_suffix('.md.report.json'))
+                attempt = saved['attempts'][0]
+                require(item['quality'] == attempt['quality'] and item['integrity'] == saved['integrity'] and
+                        item.get('converter') == attempt.get('converter'), 'Batch and paper reports differ')
                 verify(dest, sample, args.engine, False, expected)
-            records.append(dict(papers=count, ms=ms, peakMiB=rss / 2**20, reportBytes=report.stat().st_size))
+            records.append(dict(papers=count, ms=ms, peakMiB=rss / 2**20, reportBytes=report.stat().st_size,
+                                memoryTrend=trend))
             print(args.engine, count, round(ms / 1000, 2), round(rss / 2**20, 1), flush=True)
         server.shutdown()
     summary = dict(status='passed', engine=args.engine, sources=len(samples), measurements=records)

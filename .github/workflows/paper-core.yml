@@ -62,6 +62,9 @@ jobs:
       - name: Verify installed runtimes and exercise automatic recovery
         working-directory: .
         run: node --test rust/bench/recovery.test.mjs
+      - name: Compare mixed directory imports across all three converters
+        working-directory: .
+        run: node --test rust/bench/batch.test.mjs
       - name: Compare Markdown and verify the paper CLI and both image engines on loopback
         working-directory: .
         env:

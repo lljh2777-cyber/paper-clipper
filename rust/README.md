@@ -103,8 +103,9 @@ duration of the import. Rust also reuses the Wasm instance. Each paper has
 a separate reply channel, timeout, DOM and template variables. The worker
 caches up to 384 short compiled CSS selectors per DOM adapter. It skips
 scope-dependent selectors and matches every query against the current DOM.
-A single match against a long selector list reads the element's class string
-at most once. The worker drops it before testing the next element. Batch
+For long HTML selector lists, the worker groups rules by a required tag
+or attribute on the target element. The CSS engine still evaluates the
+complete rule. Each group shares the class string only for one match. Batch
 workers use a 12 MiB young generation for short-lived DOM objects and retain
 the existing 256 MiB old generation limit. These are V8 heap settings, not a
 limit on total resident memory.
@@ -247,6 +248,7 @@ each URL, including redirects, to a local server by its SHA-256 digest.
 cargo build --release --locked --manifest-path rust/Cargo.toml --bins --example replay
 node scripts/build-cli.mjs
 node --test rust/bench/transfers.test.mjs rust/bench/cli.test.mjs rust/bench/markdown.test.mjs rust/bench/recovery.test.mjs
+node --test rust/bench/batch.test.mjs
 ```
 
 With a local [publisher corpus](../docs/paper-parity.md) and the current CLI
@@ -351,12 +353,19 @@ use distinct names and retain the original HTML bytes. The test checks the
 batch report, converter, raw extraction, saved Markdown and quality results
 for every copy. It keeps remote image links and rejects image requests.
 The input copies and run artifacts can take several GiB. See `stress.json`
-for elapsed time, peak process-tree RSS and final report size.
+for elapsed time, peak process-tree RSS and final report size. Each
+`memoryTrend` entry pairs the number of published notes with process-tree
+RSS in MiB, sampled about once per second. Use the more frequent peak
+measurement for short spikes. Report checks compare quality, integrity
+and the actual converter for each paper against its batch entry.
 
 The importer keeps a readable JSON checkpoint after each item. It appends
 the new item in place of the closing array and counters, then writes the
-new counters. It formats the complete final report once, after closing
-the batch worker.
+new counters. It detaches retained quality data from the source text in
+multi-paper imports. After closing the batch worker, the importer writes
+the final report one entry at a time in the same directory, then renames
+it over the running checkpoint. If staging fails the checkpoint remains
+readable. The in-memory list still grows with the number of reports.
 
 ## Offline archive comparison
 

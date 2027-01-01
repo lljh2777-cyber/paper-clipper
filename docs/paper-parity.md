@@ -45,7 +45,13 @@ in place, choose one offline test from the repository root.
 | `npm run test:rust-parity` | 13 synthetic cases, also run on Windows and Linux in CI |
 | `npm run test:rust-corpus` | Local snapshots under `output/publisher-corpus` |
 
-Each command creates a TypeScript, Skill and Chrome reference run first,
+For an independent directory test, run `node --test rust/bench/batch.test.mjs`.
+It imports synthetic PLOS and Springer captures with all three converters.
+It checks a malformed sidecar, an existing note, a repeated paper, and
+agreement between batch reports, individual checks and Markdown bytes.
+This test runs on Windows and Linux in CI without private paper snapshots.
+
+Each npm command in the table creates a TypeScript, Skill and Chrome reference run first,
 then requires both the TypeScript reuse worker and the Rust/Wasm worker for
 `save` and `browser`. The second run checks intermediate Markdown bytes,
 quality reports, normalized saved notes, exact image requests and hashes,

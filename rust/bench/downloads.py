@@ -1,6 +1,7 @@
 """Compare only the two download engines, with normal pacing on loopback."""
 import argparse
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -39,21 +40,23 @@ def load(corpus):
     return plan, bodies, expected, routes, missing
 
 
-def measure_group(command, env=None, *, warm=False):
+def measure_group(command, env=None, *, warm=False, observe=None):
     """Sample the full process tree, excluding the HTTP server."""
     import psutil
     import subprocess
     import time
 
     start = time.perf_counter_ns()
-    samples = []
     with psutil.Popen(command, cwd=ROOT, env=env, stdin=subprocess.PIPE if warm else None,
                       stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
         if warm:
             # The importer has completed a throwaway article and is waiting for stdin.
             require(proc.stdout.readline().strip() == b'ready', 'Importer warm-up failed')
             start = time.perf_counter_ns()
+
         def sample():
+            peak = 0
+            next_observation = 0
             while proc.poll() is None:
                 try:
                     rss = proc.memory_info().rss
@@ -62,18 +65,23 @@ def measure_group(command, env=None, *, warm=False):
                             rss += child.memory_info().rss
                         except psutil.NoSuchProcess:
                             pass
-                    samples.append(rss)
+                    peak = max(peak, rss)
+                    if observe is not None and time.monotonic() >= next_observation:
+                        observe(rss)
+                        next_observation = time.monotonic() + 1
                 except psutil.NoSuchProcess:
                     break
                 time.sleep(0.005)
 
-        monitor = threading.Thread(target=sample)
-        monitor.start()
-        stdout, stderr = proc.communicate(b'go\n' if warm else None)
-        elapsed = (time.perf_counter_ns() - start) / 1_000_000
-        monitor.join()
-        require(proc.returncode == 0 and samples, f'Integration benchmark failed {stderr[:180]!r}')
-    return json.loads(stdout), elapsed, max(samples)
+            return peak
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            monitor = pool.submit(sample)
+            stdout, stderr = proc.communicate(b'go\n' if warm else None)
+            elapsed = (time.perf_counter_ns() - start) / 1_000_000
+            peak = monitor.result()
+        require(proc.returncode == 0 and peak, f'Integration benchmark failed {stderr[:180]!r}')
+    return json.loads(stdout), elapsed, peak
 
 
 def fixture_server(bodies, calls):
