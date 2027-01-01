@@ -154,9 +154,15 @@ export function qualitySummary(quality) {
 }
 
 function visibleText(inline) {
-	const document = parseHTML(`<html><body>${marked.parseInline(inline)}</body></html>`).document;
-	for (const element of document.querySelectorAll('script, style, template, noscript, pre, code, math, img, [hidden], [aria-hidden="true"]')) element.remove();
-	return document.body.textContent.replace(/\[\^[^\]\n]+\]/g, '').replace(/\s+/g, ' ').trim();
+	let text = marked.parseInline(inline);
+	// Marked has already resolved Markdown syntax. Plain text without tags
+	// or character references does not need a second HTML parser.
+	if (/[<&\0\r]/.test(text)) {
+		const document = parseHTML(`<html><body>${text}</body></html>`).document;
+		for (const element of document.querySelectorAll('script, style, template, noscript, pre, code, math, img, [hidden], [aria-hidden="true"]')) element.remove();
+		text = document.body.textContent;
+	}
+	return text.replace(/\[\^[^\]\n]+\]/g, '').replace(/\s+/g, ' ').trim();
 }
 
 function proseBlocks(token) {

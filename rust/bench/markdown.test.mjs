@@ -155,6 +155,14 @@ test('Rust renders adjacent headings, paragraphs, text styles, links and supersc
 	assert.equal(compare(html), 3);
 });
 
+test('Wasm preserves Unicode link destinations, adjacent parentheses and all supported heading levels', () => {
+	for (const depth of [2, 3, 4, 5, 6]) {
+		const tag = 'h' + depth;
+		const html = '<' + tag + '>附录</' + tag + '><p><a href="/文()/(α)">A</a> <a href="/b">B</a></p>';
+		assert.equal(compare(html), 2);
+	}
+});
+
 test('a single bare prose run needs no second HTML renderer', () => {
 	const fast = proseRenderer(wasm, () => assert.fail('unexpected second render'));
 	const html = '<h2>结果</h2><p>α  β <em>text</em> 10<sup>−2</sup> [1]</p>';

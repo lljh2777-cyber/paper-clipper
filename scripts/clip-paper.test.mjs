@@ -87,6 +87,23 @@ test('basic checks reject long abstract/reference pages and require requested se
 	assert.deepEqual(missing.reasons, ['missing-section:Discussion']);
 });
 
+test('plain and marked-up section text obey the same visibility and word rules', () => {
+	const options = { minWords: 4, requiredSections: ['Methods', 'Results'] };
+	const assess = (heading, paragraph) => assessMarkdown(
+		'## ' + heading + '\n' + paragraph + '\n## Results\nOther result.', options);
+	const expected = assess('Methods', '中文 🧪 α');
+	assert.equal(expected.mainBodyWords, 5);
+	for (const paragraph of [
+		'中文 🧪 α[^12]', '中文 🧪 &#945;', '中文 **🧪** α', '中文 🧪 [α](https://example.org/)',
+		'中文 🧪 <span hidden>invisible</span> α', '中文 🧪 \x60invisible\x60 α',
+	]) {
+		const actual = assess('Metho**ds**', paragraph);
+		assert.deepEqual(actual.sections, expected.sections);
+		assert.equal(actual.mainBodyWords, expected.mainBodyWords);
+		assert.deepEqual(actual.reasons, expected.reasons);
+	}
+});
+
 test('normalizes only explicit unrendered MathJax wrappers, preserving raw data and code', () => {
 	const html = String.raw`<!doctype html><html><body>
 		<p>Formula <span class="mathjax-tex" id="eq-inline">\(x_i &lt; y_i\)</span>.</p>

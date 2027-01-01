@@ -255,7 +255,7 @@ export async function clipPaper(options, session) {
 				const markdown = templates.length === 1 ? extracted : results ? results[1] : await render(options.template);
 				// Quality checks consume only the body. Compare the actual outputs, even
 				// for built-ins, so a changed or damaged second template is still checked.
-				const sameBody = results && !extracted.includes('\r') && !markdown.includes('\r') &&
+				const sameBody = !extracted.includes('\r') && !markdown.includes('\r') &&
 					bodyOnly(extracted) === bodyOnly(markdown);
 				const output = templates.length === 1 || sameBody ? quality :
 					assessPaper(snapshot, markdown, attempt.contentUrl, options, page);

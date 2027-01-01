@@ -35,8 +35,19 @@ impl Prose {
                 return None;
             }
             self.markdown.push('[');
-            let href = href.replace('(', "\\(").replace(')', "\\)");
-            Cow::Owned(format!("]({href})"))
+            // Append escaped spans directly to the closing delimiter. Most
+            // publication URLs need no escaping at all.
+            let mut end = String::with_capacity(href.len() + 3);
+            end.push_str("](");
+            let mut start = 0;
+            for (index, _) in href.match_indices(['(', ')']) {
+                end.push_str(&href[start..index]);
+                end.push('\\');
+                start = index;
+            }
+            end.push_str(&href[start..]);
+            end.push(')');
+            Cow::Owned(end)
         } else if tag.attributes.is_empty() {
             let (open, close) = match name {
                 b"b" | b"strong" => ("**", "**"),
@@ -180,7 +191,8 @@ fn render_plan(html: &str) -> Option<(String, Vec<String>, usize, usize)> {
                         ..Prose::default()
                     };
                     if name[0] == b'h' {
-                        p.markdown.push_str(&"#".repeat((name[1] - b'0') as usize));
+                        p.markdown
+                            .push_str(&"######"[..usize::from(name[1] - b'0')]);
                         p.markdown.push(' ');
                     }
                     block = Some(p);
@@ -334,6 +346,16 @@ mod tests {
         buffer.extend_from_slice(html.as_bytes());
         assert_eq!(render_in_place(&mut buffer), Some(buffer.len()));
         assert_eq!(buffer, render(&html).unwrap());
+    }
+
+    #[test]
+    fn links_escape_adjacent_parentheses_without_splitting_utf8() {
+        let result = plan(r#"<h6>附录</h6><p><a href="/文()/(α)">A</a> <a href="/b">B</a></p>"#);
+        assert_eq!(
+            result[1][0],
+            "###### 附录\n\n[A](/文\\(\\)/\\(α\\)) [B](/b)"
+        );
+        assert_eq!(result[2], 2);
     }
 
     #[test]
