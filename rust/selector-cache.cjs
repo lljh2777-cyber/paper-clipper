@@ -3,11 +3,46 @@
 const css = require('css-select');
 const byAdapter = new WeakMap();
 
+// Linkedom joins classList into a new string on each lookup. Defuddle's
+// cleanup lists can test dozens of classes on the same element. Share that
+// one value only until this invocation returns, including on errors.
+function compileList(query, options) {
+	const { adapter } = options;
+	let target, classes;
+	const match = css.compile(query, { ...options, adapter: {
+		...adapter,
+		getAttributeValue(node, name) {
+			if (name === 'class' && node === target) return classes ??= adapter.getAttributeValue(node, name);
+			return adapter.getAttributeValue(node, name);
+		},
+	} });
+	return element => {
+		target = element;
+		try { return match(element); }
+		finally { target = classes = undefined; }
+	};
+}
+
+function compileRule(query, options) {
+	const { adapter } = options;
+	if (/^\.[a-zA-Z][\w-]*$/.test(query)) {
+		const name = query.slice(1);
+		return element => adapter.isTag(element) && element.classList.contains(name);
+	}
+	if (/^[a-z][a-z0-9-]*$/.test(query)) {
+		return element => adapter.isTag(element) && adapter.getName(element) === query;
+	}
+	if (query.length > 120 && query.includes(',')) return compileList(query, options);
+	return css.compile(query, options);
+}
+
 function compile(query, options, context) {
 	if (context || !options?.adapter || options.context || typeof query !== 'string' ||
-		query.length > 768 || query.includes(':') ||
 		Object.keys(options).some(key => !['adapter', 'strict', 'context', 'xmlMode'].includes(key))) {
 		return css.compile(query, options, context);
+	}
+	if (query.length > 768 || query.includes(':')) {
+		return query.length > 120 && query.includes(',') ? compileList(query, options) : css.compile(query, options);
 	}
 	let rules = byAdapter.get(options.adapter);
 	if (!rules) {
@@ -17,7 +52,7 @@ function compile(query, options, context) {
 	const key = (options.xmlMode ? 'x' : 'h') + (options.strict ? 's' : 'n') + query;
 	let match = rules.get(key);
 	if (!match) {
-		match = css.compile(query, { ...options, cacheResults: false });
+		match = compileRule(query, { ...options, cacheResults: false });
 		if (rules.size < 384) rules.set(key, match);
 	}
 	return match;

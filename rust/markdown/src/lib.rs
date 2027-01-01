@@ -138,10 +138,14 @@ fn void(name: &[u8]) -> bool {
     )
 }
 
+pub fn render(html: &str) -> Option<Vec<u8>> {
+    serde_json::to_vec(&render_plan(html)?).ok()
+}
+
 // Keep non-prose ranges byte-for-byte. Each run of adjacent paragraphs
 // becomes one isolated block, so tables and footnote lists still see the
 // original document context. Spans index UTF-8 bytes, not JS characters.
-pub fn render(html: &str) -> Option<Vec<u8>> {
+fn render_plan(html: &str) -> Option<(String, Vec<String>, usize, usize)> {
     if html.len() > LIMIT || html.contains(MARKER) || html.contains('\r') {
         return None;
     }
@@ -255,7 +259,17 @@ pub fn render(html: &str) -> Option<Vec<u8>> {
         return None;
     }
     reduced.push_str(html.get(last..)?);
-    serde_json::to_vec(&(reduced, fragments, count, bytes)).ok()
+    Some((reduced, fragments, count, bytes))
+}
+
+// Once tokenization is complete the plan owns its strings. Reuse the input
+// allocation for the response instead of growing a second Wasm buffer.
+#[cfg(any(test, target_arch = "wasm32"))]
+fn render_in_place(buffer: &mut Vec<u8>) -> Option<usize> {
+    let plan = render_plan(std::str::from_utf8(buffer).ok()?)?;
+    buffer.clear();
+    serde_json::to_writer(&mut *buffer, &plan).ok()?;
+    Some(buffer.len())
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -284,13 +298,7 @@ mod wasm {
 
     #[unsafe(no_mangle)]
     pub extern "C" fn paper_render() -> usize {
-        BUFFER.with_borrow_mut(|buf| {
-            let Some(bytes) = std::str::from_utf8(buf).ok().and_then(super::render) else {
-                return 0;
-            };
-            *buf = bytes;
-            buf.len()
-        })
+        BUFFER.with_borrow_mut(|buf| super::render_in_place(buf).unwrap_or(0))
     }
 
     #[unsafe(no_mangle)]
@@ -305,6 +313,29 @@ mod tests {
     fn plan(html: &str) -> serde_json::Value {
         serde_json::from_slice(&render(html).unwrap()).unwrap()
     }
+    #[test]
+    fn reuse_input_for_output_across_different_sizes_and_invalid_html() {
+        let mut buffer = Vec::with_capacity(4096);
+        let original = buffer.as_ptr();
+        for html in ["<p>中文 🙂</p>", "<p>short</p>"] {
+            buffer.clear();
+            buffer.extend_from_slice(html.as_bytes());
+            assert_eq!(render_in_place(&mut buffer), Some(buffer.len()));
+            assert_eq!(buffer.as_ptr(), original);
+            assert_eq!(buffer, render(html).unwrap());
+        }
+        for bytes in [b"<p>broken".as_slice(), &[0xff]] {
+            buffer.clear();
+            buffer.extend_from_slice(bytes);
+            assert_eq!(render_in_place(&mut buffer), None);
+        }
+        let html = "<p>Study \"quoted\"</p><img src=\"x\">".repeat(1000);
+        buffer.clear();
+        buffer.extend_from_slice(html.as_bytes());
+        assert_eq!(render_in_place(&mut buffer), Some(buffer.len()));
+        assert_eq!(buffer, render(&html).unwrap());
+    }
+
     #[test]
     fn utf8_entities_and_ranges() {
         let result = plan(

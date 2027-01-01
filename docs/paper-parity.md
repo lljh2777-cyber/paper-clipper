@@ -55,6 +55,9 @@ uses the same retained corpus for timing and memory comparisons.
 For [cold starts, warm sessions and directory imports](../rust/README.md#cold-warm-and-batch-imports),
 run `rust/bench/startup.py` with the completed reference directory. Use
 `--images` to include the separate image replay measurement.
+For [long imports](../rust/README.md#long-directory-imports), use
+`rust/bench/stress.py` to repeat the captures in one directory and check
+every saved paper against the same reference.
 Both output directories are printed. A failed comparison exits nonzero.
 The browser input and image server use loopback. No paper leaves the machine.
 

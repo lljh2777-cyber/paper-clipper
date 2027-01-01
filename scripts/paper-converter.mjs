@@ -35,8 +35,12 @@ function valid(message, input) {
 }
 
 function startWorker(input) {
+	// Directory imports allocate many short-lived DOM nodes per paper. Keep
+	// the nursery small without reducing the limit for long-lived objects.
+	const resourceLimits = { maxOldGenerationSizeMb: 256 };
+	if (input.batch) resourceLimits.maxYoungGenerationSizeMb = 12;
 	const worker = new Worker(bundle, { workerData: input, stdout: true,
-		resourceLimits: { maxOldGenerationSizeMb: 256 } });
+		resourceLimits });
 	worker.stdout.resume();
 	return worker;
 }

@@ -1,4 +1,5 @@
-import { access, lstat, mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
+import { isUtf8 } from 'node:buffer';
+import { access, lstat, mkdir, mkdtemp, open, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -133,13 +134,35 @@ export async function readExportPair(htmlPath) {
 	}
 	const html = await readRegularFile(htmlPath, maxHtmlBytes, 'HTML file');
 	if (html.length !== metadata.htmlBytes) throw new Error(`HTML size mismatch: metadata says ${metadata.htmlBytes} bytes; file has ${html.length}.`);
-	utf8(html, 'HTML file');
+	// Validate the snapshot without allocating a throwaway HTML string.
+	if (!isUtf8(html)) throw new Error('HTML file is not valid UTF-8.');
 	return { html, metadataBytes, metadata, url: url.href };
 }
 
 async function inspectOutput(output) {
 	try { return await lstat(output); }
 	catch (error) { if (error.code === 'ENOENT') return undefined; throw error; }
+}
+
+// During import only the newest item and the counts change. Keep a complete
+// JSON checkpoint after each item without serializing all earlier papers.
+// The final report is still written in its original pretty-printed format.
+function progressWriter(file, report) {
+	let offset = 0;
+	return async item => {
+		const prefix = item
+			? (report.items.length > 1 ? ',' : '') + JSON.stringify(item)
+			: JSON.stringify({ ...report, items: undefined, counts: undefined }).slice(0, -1) + ',"items":[';
+		// The counters only increase, so the closing suffix never shrinks.
+		const bytes = Buffer.from(prefix + '],"counts":' + JSON.stringify(report.counts) + '}\n');
+		let written = 0;
+		while (written < bytes.length) {
+			const { bytesWritten } = await file.write(bytes, written, bytes.length - written, offset + written);
+			if (!bytesWritten) throw new Error('Could not write the import checkpoint.');
+			written += bytesWritten;
+		}
+		offset += Buffer.byteLength(prefix);
+	};
 }
 
 export async function importPapers(options, { log = console.log, session } = {}) {
@@ -163,8 +186,8 @@ export async function importPapers(options, { log = console.log, session } = {})
 		},
 		counts: { success: 0, incomplete: 0, failed: 0, skipped: 0 }, items: [],
 	};
-	const persist = () => writeFile(reportPath, JSON.stringify(report, null, 2) + '\n', 'utf8');
-	await persist();
+	const progress = await open(reportPath, 'wx');
+	const persist = progressWriter(progress, report);
 	const owned = !session && inputs.length > 1 ? new ConversionSession() : undefined;
 	async function importOne(input) {
 		const output = path.join(options.outputDir, `${path.basename(input, path.extname(input))}.md`);
@@ -210,23 +233,24 @@ export async function importPapers(options, { log = console.log, session } = {})
 		}
 		report.items.push(item);
 		report.counts[item.status]++;
-		await persist();
+		await persist(item);
 		log(`[${item.status}] ${path.basename(input)}`);
 		if (item.error) log(`  ${item.error}`);
 		if (item.status === 'incomplete') log(`  ${item.quality?.reasons.join(', ') || 'Content checks failed.'}`);
 		if (item.assets) log(`  Images: ${item.assets.downloaded} downloaded, ${item.assets.failed} unresolved.${item.assets.failed ? ' Not fully offline; see the report.' : ''}`);
 	}
 	try {
+		await persist();
 		for (const input of inputs) await importOne(input);
 	} finally {
-		await owned?.close();
+		await Promise.all([progress.close(), owned?.close()]);
 	}
 	const exitCode = !inputs.length || report.counts.failed ? 1 : report.counts.incomplete ? 2 : 0;
 	report.status = !inputs.length ? 'empty' : exitCode ? 'completed-with-issues' : 'completed';
 	if (!inputs.length) report.error = 'No HTML exports found. Directory scanning is not recursive.';
 	report.exitCode = exitCode;
 	report.finishedAt = new Date().toISOString();
-	await persist();
+	await writeFile(reportPath, JSON.stringify(report, null, 2) + '\n', 'utf8');
 	return { exitCode, report, reportPath };
 }
 

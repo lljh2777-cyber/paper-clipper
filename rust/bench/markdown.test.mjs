@@ -61,6 +61,39 @@ test('read-only page inspection agrees with a fresh parse and preserves the shar
 	}
 });
 
+test('worker selectors match css-select, reading a class string once per list and element', () => {
+	const selectors = require('../selector-cache.cjs');
+	const css = require('css-select');
+	const { document } = parseHTML('<article class="outer"><p class="paper other">A</p><p>B</p></article>');
+	const [first, second] = document.querySelectorAll('p');
+	let reads = 0;
+	const adapter = {
+		isTag: node => node.nodeType === 1,
+		getName: node => node.localName,
+		getParent: node => node.parentNode,
+		getAttributeValue(node, name) {
+			if (name === 'class') reads++;
+			return node.getAttribute(name) ?? undefined;
+		},
+	};
+	const options = { adapter, xmlMode: false };
+	const many = Array.from({ length: 32 }, (_, i) => '.missing-' + i).join(',');
+	const query = many + ',.last';
+	const match = selectors.compile(query, options);
+	assert.equal(match(first), false);
+	assert.equal(reads, 1);
+	first.classList.add('last');
+	assert.equal(match(first), true);
+	assert.equal(match(second), false);
+	first.classList.remove('last');
+	assert.equal(match(first), false);
+	for (const rule of ['p', '.paper', '.Paper', '.other', query, many + ',.outer p', many + ',p:not(.other)']) {
+		const expected = css.compile(rule, { ...options, cacheResults: false });
+		const actual = selectors.compile(rule, options);
+		for (const node of [first, second, first.firstChild]) assert.equal(actual(node), expected(node), rule);
+	}
+});
+
 test('a valid but unrelated Wasm module cannot pose as the prose renderer', () => {
 	const emptyModule = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0);
 	assert.throws(() => proseRenderer(emptyModule, createMarkdownContent), /Incompatible/);

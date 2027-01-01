@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -137,6 +137,26 @@ test('imports a single pair offline with real CLI math, quality and immutable so
 	assert.ok(markdown.includes(`${baseUrl}/figures/1`));
 	assert.equal(requests, count);
 	assert.deepEqual(JSON.parse(await readFile(result.reportPath, 'utf8')), result.report);
+});
+
+test('an interrupted batch leaves a complete UTF-8 checkpoint after every item', async () => {
+	const setup = await fixture('进度 📝');
+	for (let i = 0; i < 12; i++) {
+		// Orphaned sidecars produce deterministic failures without invoking the CLI.
+		await writeFile(path.join(setup.input, '图-' + i + '.html.json'), '{}');
+	}
+	let seen = 0;
+	await assert.rejects(importPapers(setup.options(), { log(line) {
+		if (line.startsWith('[failed]') && ++seen === 11) throw new Error('stop import');
+	} }), /stop import/);
+	const runs = path.join(setup.output, '_imports');
+	const [run] = await readdir(runs);
+	const progress = JSON.parse(await readFile(path.join(runs, run, 'report.json'), 'utf8'));
+	assert.equal(progress.status, 'running');
+	assert.equal(progress.discovered, 12);
+	assert.equal(progress.counts.failed, 11);
+	assert.deepEqual(progress.items.map(item => item.input),
+		(await readdir(setup.input)).sort().slice(0, 11).map(name => path.join(setup.input, name.slice(0, -5))));
 });
 
 test('mixed top-level directory continues after failures and reports orphaned sidecars', { timeout: 20000 }, async () => {

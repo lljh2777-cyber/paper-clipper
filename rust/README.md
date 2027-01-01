@@ -103,10 +103,16 @@ duration of the import. Rust also reuses the Wasm instance. Each paper has
 a separate reply channel, timeout, DOM and template variables. The worker
 caches up to 384 short compiled CSS selectors per DOM adapter. It skips
 scope-dependent selectors and matches every query against the current DOM.
+A single match against a long selector list reads the element's class string
+at most once. The worker drops it before testing the next element. Batch
+workers use a 12 MiB young generation for short-lived DOM objects and retain
+the existing 256 MiB old generation limit. These are V8 heap settings, not a
+limit on total resident memory.
 A failed worker is discarded. The next paper can start a clean worker.
 Single-paper commands still wait for their isolated worker to exit.
 
-The module parses the extracted HTML fragment with html5gum. It renders
+The module parses the extracted HTML fragment with html5gum. Once it owns
+the render plan it can reuse the input allocation for its response. It renders
 supported paragraphs, headings and simple inline markup, then passes the
 remaining HTML through the existing renderer. Formulae, tables, figures and
 rich citations keep their existing rules. If the renderer cannot restore the
@@ -328,6 +334,29 @@ asset paths, and verifies image requests and file digests. The summary uses
 median elapsed time per corpus and the largest sampled process-tree RSS across
 rounds. The warm and batch processes retain memory between papers. The 5 ms
 sampler can miss short peaks or count shared pages twice.
+
+### Long directory imports
+
+Use the same inputs with a fresh output directory for each engine.
+
+```sh
+python3 rust/bench/stress.py output/publisher-corpus output/paper-parity/run-EXAMPLE output/stress-rust --engine rust
+python3 rust/bench/stress.py output/publisher-corpus output/paper-parity/run-EXAMPLE output/stress-reuse --engine typescript-reuse
+```
+
+The default sizes are 100 and 500 files. Use `--counts 8 16` for a shorter
+check or `--engine typescript` for the original converter. Each size starts a
+new importer and cycles through the same captures in one directory. Copies
+use distinct names and retain the original HTML bytes. The test checks the
+batch report, converter, raw extraction, saved Markdown and quality results
+for every copy. It keeps remote image links and rejects image requests.
+The input copies and run artifacts can take several GiB. See `stress.json`
+for elapsed time, peak process-tree RSS and final report size.
+
+The importer keeps a readable JSON checkpoint after each item. It appends
+the new item in place of the closing array and counters, then writes the
+new counters. It formats the complete final report once, after closing
+the batch worker.
 
 ## Offline archive comparison
 
