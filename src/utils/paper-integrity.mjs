@@ -1,6 +1,7 @@
 import { bodyOnly as body, indexMarkdown } from './markdown-images.mjs';
 import { inspectReferences } from './paper-source-checks.mjs';
 import { checkDocumentSections } from './paper-section-checks.mjs';
+import { compareArticle } from './paper-content-checks.mjs';
 import { isImageQuality, recoverySource, recoveryUrl, validateTiff } from './image-sources.mjs';
 import { plosBibliography, plosCitationNumber, plosReferenceText } from './plos-citations.mjs';
 import { dimensions, imageExtension, imageLimits } from './image-policy.mjs';
@@ -75,6 +76,11 @@ export function inspectContent(document, source, markdown, checks = {}) {
 		}
 	}
 	if (result.doi.state === 'unchecked' && checks.paperIdentity?.status === 'passed') result.doi = metric(1, 1);
+	for (const [name, check] of Object.entries(compareArticle(document, markdown))) {
+		if (!result[name] || result[name].state === 'unchecked' || name === 'figures' && check.state === 'attention') {
+			result[name] = check;
+		}
+	}
 	return result;
 }
 
@@ -110,7 +116,8 @@ function summarize(base, links, files, changed, restored = []) {
 	const displays = files.filter(f => f.kind === 'display'), tiffs = files.filter(f => f.kind === 'tiff');
 	const widths = valid.filter(f => f.kind === 'display' && f.width).map(f => f.width);
 	const measured = displays.filter(f => f.displaySize || f.selection && f.selection !== 'original');
-	const hd = measured.filter(f => found.has(f.path) && (f.displaySize ? f.displaySize === 'large' : f.selection === 'preferred'));
+	// A successful large-image request can still return the 320 px preview.
+	const hd = measured.filter(f => found.has(f.path) && f.width !== 320 && (f.displaySize ? f.displaySize === 'large' : f.selection === 'preferred'));
 	const referenced = new Set(links);
 	const missing = files.filter(f => f.state === 'missing');
 	const repairable = missing.filter(f => f.url && (f.kind === 'display' ? referenced.has(f.path) :
@@ -236,8 +243,11 @@ export async function checkIntegrity(manifest, markdown, io, repair = false) {
 }
 
 const labels = {
-	sections: ['正文章节', 'Section headings'], citations: ['正文引用', 'In-text citations'], references: ['参考文献', 'References'],
-	figures: ['图号链接', 'Figure links'], captions: ['图注段落', 'Caption paragraphs'], doi: ['DOI 一致性', 'DOI consistency'],
+	sections: ['正文章节', 'Section headings'], paragraphs: ['正文段落', 'Body paragraphs'],
+	citations: ['正文引用', 'In-text citations'], references: ['参考文献', 'References'],
+	figures: ['正文图号与链接', 'Figures and links'], captions: ['图注段落', 'Caption paragraphs'],
+	tables: ['表格结构与内容', 'Table structure and contents'], formulas: ['公式与顺序', 'Equations and order'],
+	scripts: ['上下标', 'Superscripts and subscripts'], doi: ['DOI 一致性', 'DOI consistency'],
 	localLinks: ['本地图片链接', 'Local image links'], displays: ['正文图片', 'Display images'], hd: ['高清图', 'High resolution'],
 	originals: ['TIFF 原图', 'TIFF originals'],
 };
@@ -247,7 +257,9 @@ export function integrityRows(report, chinese = true) {
 		const m = report.metrics[key];
 		const state = ['pass', 'attention'].includes(m?.state) ? m.state : 'unchecked';
 		const extra = m?.actual > m?.expected ? ' (+' + (m.actual - m.expected) + ')' : '';
-		return { label: label[chinese ? 0 : 1], state, value: state === 'unchecked' ? (chinese ? '未检查' : 'Unchecked') : m.matched + '/' + m.expected + extra };
+		const positions = Array.isArray(m?.positions) ? m.positions.filter(Number.isSafeInteger).slice(0, 6) : [];
+		const detail = positions.length ? (chinese ? ' · 原文序号 ' : ' · Source #') + positions.join(', ') : '';
+		return { label: label[chinese ? 0 : 1], state, value: state === 'unchecked' ? (chinese ? '未检查' : 'Unchecked') : m.matched + '/' + m.expected + extra + detail };
 	});
 	if (typeof report.bytes === 'number') {
 		const range = report.widthMin === report.widthMax ? report.widthMin : report.widthMin + '–' + report.widthMax;

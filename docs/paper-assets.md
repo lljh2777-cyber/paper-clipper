@@ -21,9 +21,19 @@ inventory need a new save for this feature.
 
 The default check is offline. It compares the Markdown hash, actual image
 links, file sizes and SHA-256 digests. The panel shows captured content
-checks only while the note matches. It shows citation, bibliography, section,
-figure, caption and DOI counts when the source permits comparison. A changed
-note, fallback size or missing file can need review even when other checks pass.
+checks only while the note matches. It compares recognized headings, ordered
+prose paragraphs, supported citations and bibliography entries, figures,
+captions, HTML and Markdown table cells and spans, MathJax and native MathML
+equations, superscripts, subscripts and DOI metadata. The first six reported
+positions count from one within the relevant source check. An absent or
+unchecked metric gives no evidence about preservation.
+
+These comparisons use the captured HTML. Very short paragraphs, unsupported
+layouts and unloaded content can fall outside their scope. Author-year labels
+can survive without a resolvable citation link. A changed note, a 320 px
+preview returned by an HD request, a fallback size or a missing file can
+need review even when other checks pass. An advisory difference preserves the
+saved note and leaves the existing extraction and validation rules in force.
 Coverage is limited to recognizable structures. The image storage total
 counts verified files once. The width range covers measurable display images.
 

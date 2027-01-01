@@ -33,6 +33,25 @@ beforeEach(() => vi.stubGlobal('crypto', webcrypto));
 afterEach(() => vi.unstubAllGlobals());
 
 describe('manual export preservation reports', () => {
+	it('reports edited body and table losses in the shared metrics while retaining the manual export', async () => {
+		const source = 'https://publisher.example/article';
+		const html = '<article><h2>Methods</h2><p>The survey covered all northern sites.</p>' +
+			'<table><tr><th>Location</th><th>Count</th></tr><tr><td>North</td><td>42</td></tr></table></article>';
+		const md = '## Methods\n\nThe survey covered all northern sites.\n\n| Location | Count |\n| --- | --- |\n| North | 42 |';
+		const document = new DOMParser().parseFromString(html, 'text/html');
+		const capture = { document, source, extractedMarkdown: md, templateMarkdown: md };
+		const before = await prepareManualExportChecks(capture, md);
+		expect(before.report.preservation).toBe('passed-within-scope');
+		const edited = md.replace('northern', 'southern').replace('42', '24');
+		const { content, report } = await prepareManualExportChecks(capture, edited);
+		expect(content).toEqual(inspectContent(parseHTML(html).document, source, edited));
+		expect(content?.paragraphs.state).toBe('attention');
+		expect(content?.tables.state).toBe('attention');
+		expect(report.changes.editor).toBe('changed');
+		expect(report.preservation).toBe('attention-required');
+		expect(report.completeness).toBe('not-assessed');
+	});
+
 	it('passes unchanged caption checks and localizes responsive/extended figures in both directory files and ZIP', async () => {
 		const document = new DOMParser().parseFromString(natureFiguresHtml, 'text/html');
 		const source = natureFiguresUrl;

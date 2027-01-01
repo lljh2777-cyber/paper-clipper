@@ -31,6 +31,12 @@ export function checkManualExport(snapshot: ManualExportSnapshot | undefined, ou
 
 export async function prepareManualExportChecks(snapshot: ManualExportSnapshot | undefined, markdown: string, skippedImages?: ReadonlySet<string>): Promise<ManualExportCheckContext> {
 	const report = checkManualExport(snapshot, bodyOnly(markdown), skippedImages);
-	return { inputSha256: await markdownSha256(markdown), report,
-		content: snapshot && inspectContent(snapshot.document, snapshot.source, markdown, report) };
+	const content = snapshot && inspectContent(snapshot.document, snapshot.source, markdown, report);
+	const compared = Object.entries(content ?? {}).filter(([name, metric]) => name !== 'doi' && metric.state !== 'unchecked');
+	if (compared.length) {
+		report.coverage = 'partial-source';
+		if (compared.some(([, metric]) => metric.state === 'attention')) report.preservation = 'attention-required';
+		else if (report.preservation === 'not-assessed') report.preservation = 'passed-within-scope';
+	}
+	return { inputSha256: await markdownSha256(markdown), report, content };
 }

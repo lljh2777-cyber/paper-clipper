@@ -404,6 +404,8 @@ test('folder archive layout writes YEAR_ShortTitle__SafeDOI bundle, deduplicates
 	assert.equal(translation.status, 'not-started');
 	assert.equal(translation.doi, '10.1234/example');
 	assert.equal(translation.acquisition.method, 'cli-archive');
+	assert.equal(translation.acquisition.preservation, 'unverified');
+	assert.equal(translation.acquisition.coverage, 'heuristic-only');
 
 	// Sibling translation file inside the folder archive must not trigger multiple-note duplicate errors.
 	const zhPath = path.join(folderDir, 'paper.zh-CN.md');

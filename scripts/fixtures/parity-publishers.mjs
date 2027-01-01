@@ -99,7 +99,8 @@ export function publisherFixtures() {
 				.replace('<h2>Methods</h2>', '<h2>Methods</h2><table><col width="50%"> <col width="50%">' +
 					'<thead><tr><th colspan="2">Sites</th></tr></thead><tbody><tr><td>North</td><td>South</td></tr>' +
 					'<tr><td>East</td><td>West</td></tr></tbody></table><p>' + prose + '</p>'),
-			[[pmc, 'Fig-1']], ['Synthetic workflow.', 'After figure marker.', '<sub>2</sub>', '<colgroup>', 'South']),
+			[[pmc, 'Fig-1']], ['Synthetic workflow.', 'After figure marker.', '<sub>2</sub>', '<colgroup>', 'South',
+				'Synthetic reference.', 'Supporting information must remain.']),
 
 		sample('cell', cellAuthorYearUrl, '10.1016/synthetic', 'Synthetic author-year citations',
 			cellAuthorYearHtml

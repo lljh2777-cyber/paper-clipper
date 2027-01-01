@@ -242,6 +242,7 @@ fn scan(
                 measured += 1;
                 hd += usize::from(
                     state == "ok"
+                        && file["width"] != 320
                         && size.map_or_else(|| f["selection"] == "preferred", |s| s == "large"),
                 );
             }

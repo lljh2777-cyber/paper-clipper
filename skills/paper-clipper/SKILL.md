@@ -149,9 +149,19 @@ A ready event or accepted form only means the transfer has started. Check
 `status`, `output`, `conversion.assets` and `reportPath` before reporting a save.
 Use `conversion.integrity` and link `conversion.integrityPath` for the save-time
 snapshot. After a successful image save, run the read-only check above on
-`output` to verify the delivered files. Report citation and reference counts,
-local image links, HD and original counts, and any mismatches. Never call a
-paper complete solely because the covered checks passed.
+`output` to verify the delivered files. Report the checked sections, body
+paragraphs, in-text citations, references, figures, captions, tables, equations
+and superscripts/subscripts, plus local image links, HD and original counts.
+Group passing items and list any `attention` items with their matched/expected
+counts and available one-based source positions. Mention unchecked or absent
+metrics as outside coverage. Author-year labels alone cannot verify targets.
+A 320 px preview on the HD route needs review even if the request succeeded.
+
+If Markdown changed after saving, the original content checks no longer
+apply. Keep edits intact. Repair only missing image files with verified
+recovery metadata. For content differences compare the saved Markdown and
+retained HTML offline before considering another capture. Never call a paper
+complete solely because the covered checks passed.
 
 For PLOS, keep the original figure blocks and download links in the capture.
 The converter removes duplicate carousel images and download controls from

@@ -117,7 +117,7 @@ export function assessPaper(html, markdown, url, checks, page = inspectHtml(html
 		coverage: { status: applicable ? 'partial-source' : 'heuristic-only', comparisons,
 			skippedParagraphs: sourceSections.skippedParagraphs,
 			limitations: ['Heuristic checks do not prove full-text completeness.',
-				'Only applicable figure-legend, plain-prose and MathJax-source comparisons are verified.',
+				'See the output integrity metrics for source comparisons and their individual scope.',
 				'Other math formats, tables, lists, references, unloaded content and unsupported layouts are not fully compared.'] } };
 }
 
@@ -146,6 +146,19 @@ export function withOutputQuality(extraction, output) {
 			reasons: [...extraction.completeness.reasons, ...output.completeness.reasons.map(reason => `output-${reason}`)] },
 		preservation: { status: [extraction, output].some(check => check.preservation.status === 'failed') ? 'failed' : output.preservation.status },
 		coverage: output.coverage };
+}
+
+// Save-time comparisons are advisory. Keep extraction gates and their
+// diagnostics independent, especially for custom templates and edited notes.
+export function withContentCoverage(quality, content) {
+	const compared = Object.entries(content).filter(([name, m]) => name !== 'doi' && m.state !== 'unchecked');
+	if (!compared.length) return quality;
+	const attention = compared.some(([, m]) => m.state === 'attention');
+	const partial = compared.some(([name]) => !['sections', 'paragraphs', 'scripts'].includes(name));
+	return { ...quality,
+		preservation: { status: attention ? 'attention-required' : partial ? 'passed-within-scope' : quality.preservation.status },
+		coverage: { ...quality.coverage, status: partial ? 'partial-source' : quality.coverage.status,
+			output: Object.fromEntries(compared.map(([name, m]) => [name, m.state])) } };
 }
 
 export function qualitySummary(quality) {

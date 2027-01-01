@@ -1,6 +1,6 @@
 import type { ImageQuality } from './image-sources.mjs';
 
-export type Metric = { state: 'pass' | 'attention' | 'unchecked'; matched?: number; expected?: number; actual?: number };
+export type Metric = { state: 'pass' | 'attention' | 'unchecked'; matched?: number; expected?: number; actual?: number; positions?: number[] };
 export type ContentChecks = Record<string, Metric>;
 export type ImageRecord = {
 	path: string; kind: 'tiff' | 'display'; url?: string; sha256?: string; size?: number;

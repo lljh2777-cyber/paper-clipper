@@ -13,7 +13,7 @@ import { browserFlags, fetchPage, resolveBrowserOptions } from './fetch-page.mjs
 import { localizeImages, parseImageQuality } from './paper-assets.mjs';
 import { createIntegrity, inspectContent } from '../src/utils/paper-integrity.mjs';
 import { integrityHtml, printIntegrity } from './check-paper.mjs';
-import { assessPaper, bodyCheckVersion, inspectHtml, qualitySummary, qualityVersion, reviewSectionRule, withOutputQuality } from './paper-validation.mjs';
+import { assessPaper, bodyCheckVersion, inspectHtml, qualitySummary, qualityVersion, reviewSectionRule, withContentCoverage, withOutputQuality } from './paper-validation.mjs';
 import { sourceSectionsVersion } from './paper-sections.mjs';
 
 export { assessMarkdown } from './paper-validation.mjs';
@@ -299,6 +299,7 @@ export async function clipPaper(options, session) {
 			}
 			report.integrity = await createIntegrity(attempt.contentUrl, report.assets?.quality ?? 'links',
 				inspectContent(document, attempt.contentUrl, markdown, attempt.quality), markdown, records);
+			attempt.quality = withContentCoverage(attempt.quality, report.integrity.content);
 			report.integrityPath = path.join(directory, 'integrity.html');
 			await writeFile(report.integrityPath, integrityHtml(report.integrity), { flag: 'wx' });
 			const candidate = path.join(directory, 'accepted.md');

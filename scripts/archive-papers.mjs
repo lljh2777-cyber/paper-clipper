@@ -4,12 +4,13 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { parseDocument, stringify } from 'yaml';
+import { parseHTML } from 'linkedom';
 import { collectImages, imageAttachments, imageExtension } from './paper-assets.mjs';
-import { createIntegrity } from '../src/utils/paper-integrity.mjs';
+import { createIntegrity, inspectContent } from '../src/utils/paper-integrity.mjs';
 import { integrityHtml } from './check-paper.mjs';
 import { canonicalUrl, normalizeDoi, paperMetadata } from './paper-metadata.mjs';
 import { paperFolderName } from '../src/utils/paper-identity.mjs';
-import { archiveRequirements, assessPaper, inspectHtml, qualitySummary, withOutputQuality } from './paper-validation.mjs';
+import { archiveRequirements, assessPaper, inspectHtml, qualitySummary, withContentCoverage, withOutputQuality } from './paper-validation.mjs';
 
 const maxDocument = 30 * 1024 * 1024;
 const usage = `Usage: npm run clip:vault -- <paper.md | directory> [...] --vault <directory> [options]
@@ -292,7 +293,9 @@ async function prepare(input, options) {
 	const extracted = new TextDecoder('utf-8', { fatal: true }).decode(await regularBytes(attempt.markdown));
 	const extractionQuality = assessPaper(html, extracted, sourceUrl, requirements, page);
 	requirePassing(extractionQuality, 'extraction');
-	const quality = withOutputQuality(extractionQuality, outputQuality);
+	const content = inspectContent(parseHTML(html).document, sourceUrl, markdown, outputQuality);
+	const quality = withContentCoverage(withOutputQuality(extractionQuality, outputQuality), content);
+	if (report.integrity) report.integrity.content = content;
 	const { figureCaptions, sourceSections, paperIdentity } = outputQuality;
 	const metadata = paperMetadata(html, { url: sourceUrl,
 		capturedAt: report.capturedAt || attempt.capture?.capturedAt, convertedAt: report.finishedAt });
@@ -434,7 +437,9 @@ export async function archivePapers(options) {
 							sourceVersion: { algorithm: 'sha256', value: createHash('sha256').update(payload.markdown, 'utf8').digest('hex') },
 							createdAt: archivedAt, status: 'not-started', model: null, completedSections: [], archiveStatus: 'complete',
 							acquisition: {
-								method: 'cli-archive', completeness: 'passed-checks', preservation: 'verified', coverage: 'checked',
+								method: 'cli-archive', completeness: paper.quality.completeness.status,
+								preservation: integrity?.status === 'attention' ? 'attention-required' : paper.quality.preservation.status,
+								coverage: paper.quality.coverage.status,
 								images: payload.attachments.length, checksFile: 'checks.json',
 							},
 							translationChecks: 'not-run', humanReview: 'not-reviewed',

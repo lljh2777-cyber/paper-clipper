@@ -209,7 +209,31 @@ export function retainMathForSnapshot(document) {
 	}
 }
 
+function nativeLatex(math) {
+	// A data table can keep inline MathML as HTML. Only normalize a display
+	// cell containing exactly one equation with no prose beside it.
+	if (math.closest('table')) {
+		const cell = math.parentElement;
+		if (!cell?.matches('table.disp-formula td.formula') || cell.children.length !== 1 ||
+			Array.from(cell.childNodes).some(node => node.nodeType === 3 && node.textContent.trim())) return '';
+	}
+	const explicit = math.getAttribute('data-latex') || math.querySelector('annotation[encoding="application/x-tex"]')?.textContent;
+	if (explicit?.trim()) return explicit.trim();
+	try {
+		const latex = toLatex(math).trim();
+		// Match the publisher normalizer for the MathML midline ellipsis.
+		return math.textContent.includes('\u22ef') ? latex.replace(/\\hdots(?![a-zA-Z])/g, '\\cdots') : latex;
+	} catch { return ''; }
+}
+
 export function prepareMath(document) {
+	// Without an explicit TeX annotation some native equations are flattened
+	// to textContent, losing fractions, indices and operator scope.
+	for (const math of document.querySelectorAll('math:not([data-latex])')) {
+		if (math.closest(`mjx-container, [hidden], [aria-hidden="true"], ${excluded}`) || math.parentElement?.closest('math')) continue;
+		const latex = nativeLatex(math);
+		if (latex) math.setAttribute('data-latex', latex);
+	}
 	const inventory = mathInventory(document);
 	const unsupported = inventory.filter(item => item.error);
 	if (unsupported.length) {
@@ -322,6 +346,20 @@ function pairOccurrences(source, output) {
 }
 
 const formulaSignature = (latex, block) => (block ? 'block:' : 'inline:') + canonical(latex);
+
+// Wider, advisory inventory for the save report. Native MathML and MathJax
+// can produce identical TeX, so consume each output occurrence only once.
+export function compareFormulas(root, markdown) {
+	const containers = new Map(mathInventory(root.ownerDocument ?? root).map(item => [item.element, item]));
+	const source = [];
+	for (const element of root.querySelectorAll('mjx-container, math')) {
+		if (element.closest(`[hidden], [aria-hidden="true"], ${excluded}`) || element.parentElement?.closest('mjx-container, math')) continue;
+		const item = containers.get(element);
+		const latex = item ? item.latex : nativeLatex(element);
+		if (latex?.trim()) source.push(formulaSignature(latex, item?.block ?? element.getAttribute('display') === 'block'));
+	}
+	if (source.length) return { source, output: markdownMath(markdown).map(({ latex, block }) => formulaSignature(latex, block)) };
+}
 
 function includeNativeCopies(document, supported, byFormula) {
 	// A standalone MathML equation may legitimately produce the same Markdown as

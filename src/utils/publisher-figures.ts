@@ -202,7 +202,46 @@ function preparePlosReferences(document: Document, url: string): void {
 	}
 }
 
+// When numbered links become footnotes, the extractor discards unlinked
+// siblings or gives them the literal identifier "undefined". Keep their
+// printed labels in the bibliography without inventing citation targets.
+function preserveUnlinkedReferences(document: Document): void {
+	const cited = new Set(Array.from(document.querySelectorAll('a[href^="#"]'), link => link.getAttribute('href')!.slice(1)));
+	for (const list of Array.from(document.querySelectorAll('article .ref-list ul, #article-context .ref-list ul, #article-context .ref-list ol'))) {
+		const entries = Array.from(list.children).map(entry => ({
+			entry, id: entry.id || entry.querySelector('a[name^="ref-"]')?.getAttribute('name') || '',
+		}));
+		if (!entries.some(({ id }) => cited.has(id)) || !entries.every(({ entry, id }) =>
+			/^(R|ref-)\d+$/.test(id) && entry.querySelector(':scope > .label') && entry.querySelector('cite, .citation'))) continue;
+		const footer = list.closest('#article-context .generated-article-footer');
+		const remaining = document.createDocumentFragment();
+		const heading = list.closest('.back-section')?.querySelector('h2');
+		for (const { entry, id } of entries) {
+			if (cited.has(id)) continue;
+			if (footer && heading && !remaining.firstChild) remaining.append(heading);
+			const paragraph = document.createElement('p');
+			paragraph.setAttribute('data-defuddle', 'true');
+			entry.querySelectorAll('a[name]:empty').forEach(anchor => anchor.remove());
+			paragraph.append(...Array.from(entry.childNodes));
+			remaining.append(paragraph);
+			entry.remove();
+		}
+		(footer ?? list).before(remaining);
+	}
+}
+
 function preparePmc(document: Document): void {
+	preserveUnlinkedReferences(document);
+	// Some captures put all sections directly under article. Group the
+	// scientific body so a short final bibliography survives footer cleanup.
+	for (const article of Array.from(document.querySelectorAll('article'))) {
+		const headings = Array.from(article.children).filter(node => node.matches('h2'));
+		if (headings.length < 2 || !headings.some(node => /^references$/i.test(node.textContent?.trim() ?? ''))) continue;
+		const body = document.createElement('div');
+		body.className = 'main-article-body';
+		headings[0].before(body);
+		while (body.nextSibling) body.append(body.nextSibling);
+	}
 	// HTML parsers in browsers insert an implicit colgroup. Linkedom keeps
 	// bare columns, which otherwise changes the HTML of merged-cell tables.
 	for (const column of Array.from(document.querySelectorAll('article table > col'))) {
@@ -345,7 +384,7 @@ export function prepareDocumentForExtraction(source: Document, url: string): Doc
 		if (document === source) document = source.cloneNode(true) as Document;
 		return document;
 	}
-	if (document.querySelector('mjx-container')) {
+	if (document.querySelector('mjx-container, math:not([data-latex])')) {
 		prepareMath(editable());
 	}
 	document = normalizePublisherMarkup(document, url, { inPlace: document !== source }).document;
@@ -377,10 +416,43 @@ export function prepareDocumentForExtraction(source: Document, url: string): Doc
 		return prepared;
 	}
 	if (hostname === 'pmc.ncbi.nlm.nih.gov') {
-		if (!document.querySelector('article .front-matter .ameta > .cg, article figure.fig .obj_head, article table > col')) return document;
+		if (!document.querySelector('article .front-matter .ameta > .cg, article figure.fig .obj_head, article table > col, article .ref-list ul > li[id], article > h2')) return document;
 		const prepared = editable();
 		preparePmc(prepared);
 		return prepared;
+	}
+	if (hostname === 'f1000research.com' && document.querySelector('#article-context .ref-list a[name^="ref-"]')) {
+		// Footnotes inside headings are stripped. Keep cited legends as prose.
+		for (const title of Array.from(editable().querySelectorAll('#article-context .fig .caption h3'))) {
+			if (!title.querySelector('sup a[href^="#ref-"]')) continue;
+			const paragraph = document.createElement('p');
+			paragraph.append(...Array.from(title.childNodes));
+			title.replaceWith(paragraph);
+		}
+		for (const block of Array.from(document.querySelectorAll('#article-context .generated-article-footer .back-section'))) {
+			if (/^acknowledg(e)?ments$/i.test(block.querySelector('h2')?.textContent?.trim() ?? '')) {
+				block.closest('.generated-article-footer')!.before(block);
+			}
+		}
+		preserveUnlinkedReferences(document);
+		return document;
+	}
+	if (hostname === 'academic.oup.com' && document.querySelector('.ref-content .mixed-citation .article-title')) {
+		// A field per div splits references into tiny blocks, and the page-title
+		// filter drops .article-title. Keep inline markup and DOI links together.
+		for (const citation of Array.from(editable().querySelectorAll('.ref-content .mixed-citation'))) {
+			const paragraph = document.createElement('p');
+			paragraph.setAttribute('data-defuddle', 'true');
+			citation.querySelectorAll('.citation-links').forEach(control => control.remove());
+			for (const field of Array.from(citation.querySelectorAll('div, p'))) {
+				field.replaceWith(...Array.from(field.childNodes));
+			}
+			paragraph.append(...Array.from(citation.childNodes));
+			const wrapper = citation.closest('.js-splitview-ref-item');
+			if (wrapper && wrapper.querySelectorAll('.mixed-citation').length === 1) wrapper.replaceWith(paragraph);
+			else citation.replaceWith(paragraph);
+		}
+		return document;
 	}
 	if (/(^|\.)cell\.com$/.test(hostname)) {
 		if (!document.querySelector([citationSelector, cellLegendSelector, `${bibliographySelector} .citation-content`].join(', '))) return document;

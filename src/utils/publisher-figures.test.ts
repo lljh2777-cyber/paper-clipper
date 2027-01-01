@@ -154,8 +154,32 @@ describe('PMC header and figure preservation', () => {
 			expect(md).not.toContain('Find articles by');
 			expect(md).not.toContain('Open in a new tab');
 			expect(md).toContain('Ada Example is also mentioned');
+			expect(md).toContain('Synthetic reference.');
+			expect(md).toContain('Supporting information must remain.');
 		}
 	});
+});
+
+test('keeps unlinked numbered records and OUP bibliography titles on the extraction copy', () => {
+	for (const parser of [(input: string) => new DOMParser().parseFromString(input, 'text/html'),
+		(input: string) => parseHTML(input).document as unknown as Document]) {
+		const html = '<html><body><article><p>See <a href="#R1">1</a>.</p><section class="ref-list"><ul>' +
+			'<li id="R1"><span class="label">1.</span><cite>Linked source.</cite></li>' +
+			'<li id="R2"><span class="label">2.</span><cite>Unlinked source.</cite></li></ul></section></article></body></html>';
+		const doc = parser(html);
+		const pmc = prepareDocumentForExtraction(doc, pmcUrl);
+		expect(pmc.querySelector('.ref-list > p')?.textContent).toContain('Unlinked source.');
+		expect(pmc.querySelectorAll('.ref-list li')).toHaveLength(1);
+		expect(doc.querySelectorAll('.ref-list li')).toHaveLength(2);
+		const source = parser('<html><body><article><div class="ref-content"><div class="mixed-citation">' +
+			'<div class="surname">Doe</div> <div class="article-title">A <em>cited</em> title</div>. ' +
+			'<div class="pub-id"><a href="https://doi.org/10.1234/test">10.1234/test</a></div></div></div></article></body></html>');
+		const oup = prepareDocumentForExtraction(source, 'https://academic.oup.com/example');
+		expect(oup.querySelector('.ref-content p')?.textContent).toBe('Doe A cited title. 10.1234/test');
+		expect(oup.querySelector('em')?.textContent).toBe('cited');
+		expect(oup.querySelector('a')?.getAttribute('href')).toBe('https://doi.org/10.1234/test');
+		expect(source.querySelector('.article-title')).not.toBeNull();
+	}
 });
 
 function expectLegend(markdown: string) {

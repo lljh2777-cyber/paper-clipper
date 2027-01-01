@@ -9,7 +9,7 @@ const converter = [
 	'utils/browser-polyfill.ts', 'utils/debug.ts', 'utils/filters.ts', 'utils/filters/markdown.ts',
 	'utils/string-utils.ts', 'utils/shared.ts', 'utils/resolver.ts', 'utils/storage-utils.ts',
 	'utils/template-compiler.ts', 'utils/publisher-figures.ts', 'utils/biorxiv.ts', 'utils/extended-paper-content.ts', 'utils/publication-date.ts', 'utils/image-sources.mjs', 'utils/image-sources.d.mts', 'utils/variables/selector.ts',
-	'utils/paper-integrity.mjs', 'utils/paper-integrity.d.mts',
+	'utils/paper-integrity.mjs', 'utils/paper-integrity.d.mts', 'utils/paper-content-checks.mjs',
 	'utils/paper-source-checks.mjs', 'utils/paper-section-checks.mjs',
 	'utils/publisher-rules.mjs', 'utils/publisher-rules.d.mts',
 	'utils/plos-citations.mjs', 'utils/plos-citations.d.mts',
