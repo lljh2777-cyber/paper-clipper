@@ -1,5 +1,5 @@
 import { isUtf8 } from 'node:buffer';
-import { access, lstat, mkdir, mkdtemp, open, readFile, readdir, writeFile } from 'node:fs/promises';
+import { access, lstat, mkdir, mkdtemp, open, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -165,6 +165,19 @@ function progressWriter(file, report) {
 	};
 }
 
+// Keep the public pretty-printed report byte-for-byte, without allocating
+// both a full JSON string and its UTF-8 buffer for a large directory.
+function* finalReport(report) {
+	const layout = JSON.stringify({ ...report, items: [] }, null, 2);
+	const [before, after] = layout.split('\n  "items": []');
+	yield before + '\n  "items": [';
+	for (const [index, item] of report.items.entries()) {
+		const text = JSON.stringify(item, null, 2).replaceAll('\n', '\n    ');
+		yield (index ? ',' : '') + '\n    ' + text;
+	}
+	yield (report.items.length ? '\n  ' : '') + ']' + after + '\n';
+}
+
 export async function importPapers(options, { log = console.log, session } = {}) {
 	const inputs = await discoverInputs(options.input);
 	await access(path.join(root, 'dist/cli.cjs')).catch(() => { throw new Error('Build the Clipper CLI first: npm run build:cli'); });
@@ -223,7 +236,9 @@ export async function importPapers(options, { log = console.log, session } = {})
 				if (result.report.integrity) Object.assign(item, { integrity: result.report.integrity, integrityPath: result.report.integrityPath });
 				const attempt = result.report.attempts[0];
 				if (attempt?.converter) item.converter = attempt.converter;
-				if (attempt?.quality) item.quality = attempt.quality;
+				// Short text slices in quality checks can keep the entire article
+				// alive. Detach them before retaining checks for the next paper.
+				if (attempt?.quality) item.quality = inputs.length > 1 ? structuredClone(attempt.quality) : attempt.quality;
 				if (attempt?.normalizations) item.normalizations = attempt.normalizations;
 				if (result.report.error || attempt?.error) item.error = result.report.error ?? attempt.error;
 			}
@@ -250,7 +265,10 @@ export async function importPapers(options, { log = console.log, session } = {})
 	if (!inputs.length) report.error = 'No HTML exports found. Directory scanning is not recursive.';
 	report.exitCode = exitCode;
 	report.finishedAt = new Date().toISOString();
-	await writeFile(reportPath, JSON.stringify(report, null, 2) + '\n', 'utf8');
+	// Leave the last complete checkpoint readable until the final write succeeds.
+	const staged = path.join(directory, 'report.pending.json');
+	await writeFile(staged, finalReport(report), { encoding: 'utf8', flag: 'wx' });
+	await rename(staged, reportPath);
 	return { exitCode, report, reportPath };
 }
 

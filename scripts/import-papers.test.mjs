@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { readdirSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import path from 'node:path';
@@ -172,9 +173,11 @@ test('mixed top-level directory continues after failures and reports orphaned si
 	await writeFile(path.join(setup.input, 'notes.txt'), 'ignored');
 	await mkdir(path.join(setup.input, 'nested'));
 	await exportPair(path.join(setup.input, 'nested'));
-	const { exitCode, report } = await importPapers(setup.options());
+	const { exitCode, report, reportPath } = await importPapers(setup.options());
 	assert.equal(exitCode, 1);
 	assert.equal(report.status, 'completed-with-issues');
+	assert.equal(await readFile(reportPath, 'utf8'), JSON.stringify(report, null, 2) + '\n');
+	assert.deepEqual(report.items[4].quality, JSON.parse(await readFile(report.items[4].paperReport, 'utf8')).attempts[0].quality);
 	assert.equal(report.discovered, 5);
 	assert.deepEqual(report.counts, { success: 1, incomplete: 1, failed: 3, skipped: 0 });
 	assert.deepEqual(report.items.map(item => item.status), ['failed', 'failed', 'failed', 'incomplete', 'success']);
@@ -185,6 +188,27 @@ test('mixed top-level directory continues after failures and reports orphaned si
 	assert.equal(report.items[3].outputWritten, false);
 	await assert.rejects(stat(report.items[3].output), { code: 'ENOENT' });
 	assert.equal(requests, 0);
+});
+
+test('batch reports preserve Unicode and leave the checkpoint intact on a staging conflict', async () => {
+	const setup = await fixture('报告 📝');
+	for (const name of ['一\u2028二', '末尾']) await writeFile(path.join(setup.input, name + '.html.json'), '{}');
+	const first = await importPapers(setup.options(), { log() {} });
+	assert.equal(await readFile(first.reportPath, 'utf8'), JSON.stringify(first.report, null, 2) + '\n');
+	const runs = path.dirname(path.dirname(first.reportPath));
+	const prior = path.basename(path.dirname(first.reportPath));
+	let staged;
+	await assert.rejects(importPapers(setup.options(), { log(line) {
+		if (staged || !line.startsWith('[failed]')) return;
+		const current = readdirSync(runs).find(name => name !== prior);
+		staged = path.join(runs, current, 'report.pending.json');
+		writeFileSync(staged, 'reserved', { flag: 'wx' });
+	} }), { code: 'EEXIST' });
+	assert.equal(await readFile(staged, 'utf8'), 'reserved');
+	const running = JSON.parse(await readFile(path.join(path.dirname(staged), 'report.json'), 'utf8'));
+	assert.equal(running.status, 'running');
+	assert.equal(running.counts.failed, 2);
+	assert.deepEqual(running.items, first.report.items);
 });
 
 test('repeated import skips outputs without changing Markdown or prior reports', { timeout: 15000 }, async () => {
