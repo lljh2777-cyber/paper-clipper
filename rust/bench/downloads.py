@@ -39,7 +39,7 @@ def load(corpus):
     return plan, bodies, expected, routes, missing
 
 
-def measure_group(command, env=None):
+def measure_group(command, env=None, *, warm=False):
     """Sample the full process tree, excluding the HTTP server."""
     import psutil
     import subprocess
@@ -47,7 +47,12 @@ def measure_group(command, env=None):
 
     start = time.perf_counter_ns()
     samples = []
-    with psutil.Popen(command, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+    with psutil.Popen(command, cwd=ROOT, env=env, stdin=subprocess.PIPE if warm else None,
+                      stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+        if warm:
+            # The importer has completed a throwaway article and is waiting for stdin.
+            require(proc.stdout.readline().strip() == b'ready', 'Importer warm-up failed')
+            start = time.perf_counter_ns()
         def sample():
             while proc.poll() is None:
                 try:
@@ -64,7 +69,7 @@ def measure_group(command, env=None):
 
         monitor = threading.Thread(target=sample)
         monitor.start()
-        stdout, stderr = proc.communicate()
+        stdout, stderr = proc.communicate(b'go\n' if warm else None)
         elapsed = (time.perf_counter_ns() - start) / 1_000_000
         monitor.join()
         require(proc.returncode == 0 and samples, f'Integration benchmark failed {stderr[:180]!r}')

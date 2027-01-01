@@ -7,6 +7,8 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { ConversionSession, convertBuiltins } from '../../scripts/paper-converter.mjs';
+import { clipPaper, parseOptions } from '../../scripts/clip-paper.mjs';
 import { plosFixture } from '../../scripts/fixtures/parity-plos.mjs';
 import { digest, loopback } from './loopback.mjs';
 
@@ -43,6 +45,55 @@ async function call(args, { fault, code = 0, converter = 'auto', imageFault, por
 
 const save = (name, options, flags = [], doi = paper.doi) =>
 	call(['save', doi, '--html', source, '-o', name, ...flags], options);
+
+test('batch sessions isolate articles, recover on the next item and release the worker', async () => {
+	const session = new ConversionSession();
+	const item = { htmlPath: source, url: paper.source, templates: [template], maxBytes: 8 * 1024 * 1024 };
+	const other = join(tmp, 'other.html');
+	await writeFile(other, '<html><head><title>Next article</title></head><body><article>' +
+		'<h1>Next article</h1><p>Distinct second paper.</p></article></body></html>', { flag: 'wx' });
+	try {
+		for (const mode of ['typescript-reuse', 'rust']) {
+			const first = await convertBuiltins(item, 20000, mode, {}, session);
+			const second = { ...item, htmlPath: other, url: 'https://example.org/next' };
+			const different = await convertBuiltins(second, 20000, mode, {}, session);
+			assert.match(different[0], /Distinct second paper/);
+			assert.deepEqual(different, await convertBuiltins(second, 20000, mode, {}));
+			assert.deepEqual(await convertBuiltins(item, 20000, mode, {}, session), first);
+			await assert.rejects(convertBuiltins({ ...item, maxBytes: 1 }, 20000, mode, {}, session), /conversion failed/);
+			assert.deepEqual(await convertBuiltins(item, 20000, mode, {}, session), first);
+		}
+		await session.close();
+		const failed = {};
+		assert.equal(await convertBuiltins(item, 1, 'auto', failed, session), null);
+		assert.equal(failed.converter.fallback, 'worker-timeout');
+		const attempt = {};
+		await convertBuiltins(item, 20000, 'auto', attempt, session);
+		assert.equal(attempt.converter.engine, 'rust');
+	} finally {
+		await session.close();
+	}
+});
+
+test('an invalid batch body retires the session before the reference retry', async () => {
+	const previous = process.env.PAPER_CLIPPER_CONVERTER;
+	process.env.PAPER_CLIPPER_CONVERTER = 'auto';
+	const session = {
+		closed: false,
+		async convert() { return { results: ['Truncated'], stats: { engine: 'rust' } }; },
+		async close() { this.closed = true; },
+	};
+	try {
+		const config = parseOptions([paper.source, '--html', source, '-o', join(tmp, 'bad-batch.md')]);
+		const { exitCode, report } = await clipPaper(config, session);
+		assert.equal(exitCode, 0);
+		assert.equal(report.attempts[0].converter.fallback, 'quality-mismatch');
+		assert.equal(session.closed, true);
+	} finally {
+		if (previous === undefined) delete process.env.PAPER_CLIPPER_CONVERTER;
+		else process.env.PAPER_CLIPPER_CONVERTER = previous;
+	}
+});
 
 test('offline doctor probes the runtime, Wasm and both CLIs without a paper', async () => {
 	const info = await call(['doctor']);

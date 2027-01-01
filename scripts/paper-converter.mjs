@@ -1,7 +1,7 @@
 // Only the local, read-only step between capture and quality checks can be retried.
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { Worker } from 'node:worker_threads';
+import { MessageChannel, Worker } from 'node:worker_threads';
 
 const bundle = fileURLToPath(new URL('../rust/target/paper-worker.cjs', import.meta.url));
 const wasm = fileURLToPath(new URL('../rust/target/wasm32-unknown-unknown/release/paper_markdown.wasm', import.meta.url));
@@ -34,21 +34,99 @@ function valid(message, input) {
 		stats.blocks <= stats.bytes && stats.bytes <= stats.readerBytes && (!reuse || stats.bytes === 0);
 }
 
-function run(request, timeout, mode) {
+function startWorker(input) {
+	const worker = new Worker(bundle, { workerData: input, stdout: true,
+		resourceLimits: { maxOldGenerationSizeMb: 256 } });
+	worker.stdout.resume();
+	return worker;
+}
+
+function workerFailure(error) {
+	if (error?.code === 'ERR_WORKER_OUT_OF_MEMORY') return 'worker-memory';
+	if (['CompileError', 'LinkError', 'RuntimeError'].includes(error?.name)) return 'wasm-error';
+	return 'worker-error';
+}
+
+// A directory import is sequential. Keep only the runtime and renderer warm.
+// Each article has its own reply port, so a delayed reply cannot reach a
+// later paper. Discard a failed worker before falling back or continuing.
+export class ConversionSession {
+	#worker;
+	#engine;
+	#fail;
+	#busy = false;
+
+	async close() {
+		const worker = this.#worker;
+		this.#worker = undefined;
+		if (worker) await worker.terminate();
+	}
+
+	async convert(input, timeout) {
+		if (this.#busy) throw new Error('Conversion session is already in use.');
+		this.#busy = true;
+		try {
+			if (this.#engine !== input.engine) await this.close();
+			if (!this.#worker) {
+				this.#engine = input.engine;
+				try {
+					this.#worker = startWorker({ batch: true, engine: input.engine, wasm: input.wasm });
+				} catch { return { reason: 'worker-start' }; }
+				const current = this.#worker;
+				current.once('error', error => {
+					if (this.#worker === current) this.#fail?.(workerFailure(error));
+				});
+				current.once('exit', () => {
+					if (this.#worker !== current) return;
+					this.#worker = undefined;
+					this.#fail?.('worker-exit');
+				});
+			}
+			const worker = this.#worker;
+			const { port1, port2 } = new MessageChannel();
+			const reply = await new Promise(resolve => {
+				let result, reason;
+				const closed = () => finish(reason ?? (result ? undefined : 'invalid-response'));
+				const timer = setTimeout(() => finish('worker-timeout'), timeout);
+				function finish(failure) {
+					clearTimeout(timer);
+					port1.off('close', closed);
+					port1.close();
+					resolve(failure ? { reason: failure } : result);
+				}
+				this.#fail = finish;
+				port1.on('message', message => {
+					if (result || !valid(message, input)) reason = 'invalid-response';
+					else result = message;
+				});
+				port1.once('messageerror', () => finish('invalid-response'));
+				port1.once('close', closed);
+				try { worker.postMessage({ input, port: port2 }, [port2]); }
+				catch { port2.close(); finish('worker-start'); }
+			});
+			if (reply.reason) await this.close();
+			return reply;
+		} finally {
+			this.#fail = undefined;
+			this.#busy = false;
+		}
+	}
+}
+
+function run(request, timeout, mode, session) {
 	const engine = mode === 'typescript-reuse' ? mode : 'rust';
 	const missing = unavailable(engine);
 	if (missing) return { reason: missing };
 	const input = { ...request, engine, wasm: engine === 'rust' ? wasm : undefined };
+	if (session) return session.convert(input, timeout);
 	return new Promise(resolve => {
 		let worker;
 		try {
-			worker = new Worker(bundle, { workerData: input, stdout: true,
-				resourceLimits: { maxOldGenerationSizeMb: 256 } });
+			worker = startWorker(input);
 		} catch {
 			resolve({ reason: 'worker-start' });
 			return;
 		}
-		worker.stdout.resume();
 		// Wait for the thread to exit even on timeout. A late reply, second
 		// message or nonzero exit must never be treated as a successful save.
 		let result, reason;
@@ -61,11 +139,7 @@ function run(request, timeout, mode) {
 			else result = message;
 		});
 		worker.once('messageerror', () => { reason ??= 'invalid-response'; });
-		worker.once('error', error => {
-			if (error?.code === 'ERR_WORKER_OUT_OF_MEMORY') reason ??= 'worker-memory';
-			else if (['CompileError', 'LinkError', 'RuntimeError'].includes(error?.name)) reason ??= 'wasm-error';
-			else reason ??= 'worker-error';
-		});
+		worker.once('error', error => { reason ??= workerFailure(error); });
 		worker.once('exit', code => {
 			clearTimeout(timer);
 			if (code !== 0) reason ??= 'worker-exit';
@@ -79,9 +153,9 @@ export function probeConverter(mode) {
 	return run({ probe: true }, 10000, mode);
 }
 
-export async function convertBuiltins(input, timeout, mode, attempt) {
+export async function convertBuiltins(input, timeout, mode, attempt, session) {
 	if (mode === 'typescript') return null;
-	const result = await run(input, timeout, mode);
+	const result = await run(input, timeout, mode, session);
 	if (!result.reason) {
 		attempt.converter = result.stats;
 		return result.results;

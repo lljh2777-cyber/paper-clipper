@@ -4,7 +4,6 @@ import { createInterface } from 'node:readline/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { chromium } from 'playwright';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
@@ -105,6 +104,8 @@ async function confirmLogin(page) {
 }
 
 export async function fetchPage(options) {
+	// Local snapshots and HTTP-only captures never launch a browser.
+	const { chromium } = await import('playwright');
 	const context = await chromium.launchPersistentContext(options.profile, {
 		headless: options.headless,
 		timeout: options.timeout,

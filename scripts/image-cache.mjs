@@ -2,7 +2,7 @@ import { lstat, mkdir, open, readdir, rename, writeFile } from 'node:fs/promises
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createImageCache } from '../src/utils/image-cache.mjs';
+import { cacheLifetime, createImageCache } from '../src/utils/image-cache.mjs';
 import { imageLimits } from '../src/utils/image-policy.mjs';
 
 const root = fileURLToPath(new URL('../output/image-cache-v1/', import.meta.url));
@@ -38,7 +38,13 @@ export function diskImageCache(directory = imageCachePath()) {
 			for (const name of await readdir(directory)) {
 				if (!/^(?:0|[1-9]\d{0,2})\.pcache$/.test(name)) continue;
 				const entry = await read(Number.parseInt(name, 10), true).catch(() => undefined);
-				if (entry) entries.push(entry);
+				if (!entry) continue;
+				// A fresh full-day Rust entry may be one Windows clock tick ahead
+				// of Date.now(). Shorten it in memory only. Never extend a TTL
+				// or adjust origin cooldowns.
+				const latest = Date.now() + cacheLifetime();
+				if (entry.size && entry.expires > latest && entry.expires <= latest + 16) entry.expires = latest;
+				entries.push(entry);
 			}
 			return entries;
 		},

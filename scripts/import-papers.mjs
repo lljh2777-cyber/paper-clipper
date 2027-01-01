@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { clipPaper, parseOptions as parsePaperOptions } from './clip-paper.mjs';
 import { parseImageQuality } from './paper-assets.mjs';
+import { ConversionSession } from './paper-converter.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const maxHtmlBytes = 30 * 1024 * 1024;
@@ -141,7 +142,7 @@ async function inspectOutput(output) {
 	catch (error) { if (error.code === 'ENOENT') return undefined; throw error; }
 }
 
-export async function importPapers(options, { log = console.log } = {}) {
+export async function importPapers(options, { log = console.log, session } = {}) {
 	const inputs = await discoverInputs(options.input);
 	await access(path.join(root, 'dist/cli.cjs')).catch(() => { throw new Error('Build the Clipper CLI first: npm run build:cli'); });
 	if (options.template) {
@@ -164,7 +165,8 @@ export async function importPapers(options, { log = console.log } = {}) {
 	};
 	const persist = () => writeFile(reportPath, JSON.stringify(report, null, 2) + '\n', 'utf8');
 	await persist();
-	for (const input of inputs) {
+	const owned = !session && inputs.length > 1 ? new ConversionSession() : undefined;
+	async function importOne(input) {
 		const output = path.join(options.outputDir, `${path.basename(input, path.extname(input))}.md`);
 		const item = { input, metadata: `${input}.json`, output, status: 'failed', outputWritten: false };
 		try {
@@ -189,7 +191,7 @@ export async function importPapers(options, { log = console.log } = {}) {
 				if (options.downloadAssets) args.push('--download-assets');
 				if (options.imageQuality) args.push('--image-quality', options.imageQuality);
 				const config = { ...parsePaperOptions(args), timeout: options.timeout, capturedAt: pair.metadata.capturedAt, expectedDoi: options.expectedDoi };
-				const result = await clipPaper(config);
+				const result = await clipPaper(config, session ?? owned);
 				item.status = result.exitCode === 0 ? 'success' : result.exitCode === 2 ? 'incomplete' : 'failed';
 				item.outputWritten = result.report.outputWritten;
 				item.paperReport = path.join(result.report.artifactDirectory, 'report.json');
@@ -213,6 +215,11 @@ export async function importPapers(options, { log = console.log } = {}) {
 		if (item.error) log(`  ${item.error}`);
 		if (item.status === 'incomplete') log(`  ${item.quality?.reasons.join(', ') || 'Content checks failed.'}`);
 		if (item.assets) log(`  Images: ${item.assets.downloaded} downloaded, ${item.assets.failed} unresolved.${item.assets.failed ? ' Not fully offline; see the report.' : ''}`);
+	}
+	try {
+		for (const input of inputs) await importOne(input);
+	} finally {
+		await owned?.close();
 	}
 	const exitCode = !inputs.length || report.counts.failed ? 1 : report.counts.incomplete ? 2 : 0;
 	report.status = !inputs.length ? 'empty' : exitCode ? 'completed-with-issues' : 'completed';

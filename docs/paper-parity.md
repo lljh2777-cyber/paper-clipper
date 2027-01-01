@@ -52,6 +52,9 @@ quality reports, normalized saved notes, exact image requests and hashes,
 inventories and repairs on copies. Each report identifies the converter
 used for each route. The [three-way benchmark](../rust/README.md#offline-transport-tests-and-measurements)
 uses the same retained corpus for timing and memory comparisons.
+For [cold starts, warm sessions and directory imports](../rust/README.md#cold-warm-and-batch-imports),
+run `rust/bench/startup.py` with the completed reference directory. Use
+`--images` to include the separate image replay measurement.
 Both output directories are printed. A failed comparison exits nonzero.
 The browser input and image server use loopback. No paper leaves the machine.
 

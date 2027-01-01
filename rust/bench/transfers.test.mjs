@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { diskImageCache } from '../../scripts/image-cache.mjs';
 import { fetchImage, imageSession } from '../../scripts/paper-assets.mjs';
 import { withImageEngine } from '../../scripts/rust-images.mjs';
 import { loopback, routeNode, digest } from './loopback.mjs';
@@ -58,6 +59,22 @@ async function run(engine, replies, execute, cache = 'off') {
 	for (const call of calls) assert.equal(call.headers['accept-encoding'], 'identity');
 	return { ...result, calls };
 }
+
+test('a new Rust image remains readable when the Node clock trails by one tick', async t => {
+	const dir = await mkdtemp(join(base, 'clock-'));
+	await run('rust', [ok], get => get(), dir);
+	const header = (await readFile(join(dir, '0.pcache'))).subarray(0, 512);
+	const { expires } = JSON.parse(header.toString('utf8'));
+	const written = expires - 86_400_000;
+	let time = written - 10;
+	t.mock.method(Date, 'now', () => time);
+	const read = () => diskImageCache(dir).get(source, url, false, png.length, digest(png));
+	assert.ok((await read())?.bytes.equals(png));
+	time = written - 1000;
+	assert.equal(await read(), undefined);
+	time = expires;
+	assert.equal(await read(), undefined);
+});
 
 const scenarios = [
 	['range recovery', [partial(), resume()], { range: true }],

@@ -93,6 +93,19 @@ notes have separate front matter. Identical bodies share the same quality
 result. A different output body must pass the checks independently before
 any images or Vault entries are written.
 
+The CLI and the worker each bundle a single DOM parser. Only an actual browser
+capture imports Playwright. The parent reuses its document for page and content
+checks, including in the original TypeScript mode. Template rendering in that
+mode still starts a separate CLI process per template.
+
+For a directory import, the two worker modes reuse one Node worker for the
+duration of the import. Rust also reuses the Wasm instance. Each paper has
+a separate reply channel, timeout, DOM and template variables. The worker
+caches up to 384 short compiled CSS selectors per DOM adapter. It skips
+scope-dependent selectors and matches every query against the current DOM.
+A failed worker is discarded. The next paper can start a clean worker.
+Single-paper commands still wait for their isolated worker to exit.
+
 The module parses the extracted HTML fragment with html5gum. It renders
 supported paragraphs, headings and simple inline markup, then passes the
 remaining HTML through the existing renderer. Formulae, tables, figures and
@@ -286,6 +299,35 @@ approximately every 5 ms. Shared pages can count twice and short peaks may be
 missed. Both modes include per-origin pacing and digest checks, excluding the
 server, HTML conversion, browser and final archive writes. See `downloads.json`
 for individual runs and median times.
+
+### Cold, warm and batch imports
+
+Build the CLI and release binaries as above. Use a passing local corpus run
+and a fresh destination with Python 3.10+ and `psutil`.
+
+```sh
+python3 rust/bench/startup.py output/publisher-corpus output/paper-parity/run-EXAMPLE output/startup --rounds 5 --images
+```
+
+The benchmark rotates the three converter modes each round. All modes use
+the same retained Skill captures, the minimal and browser templates, quality
+checks and local writes. The scenarios use the Node importer from the CLI.
+
+| Scenario | Timed work |
+| --- | --- |
+| `cold` | Start a fresh process for each paper and sum the times. The OS file cache is left intact. |
+| `warm` | Prime one process and conversion session with a rotating article, then time sequential single-file imports. Warm-up time and samples are excluded. |
+| `batch` | Start one fresh process and import the whole directory in a single call. |
+| `images` | Repeat the directory import with the Rust image engine, normal pacing, cache off and loopback-only image replay. Enabled by `--images`. |
+
+The first three scenarios keep image links. The output directory retains the
+notes, each completed measurement in `measurements.jsonl` and the final
+`results.json`. The benchmark checks extraction against the retained reference,
+compares quality reports and Markdown across modes after standardizing generated
+asset paths, and verifies image requests and file digests. The summary uses
+median elapsed time per corpus and the largest sampled process-tree RSS across
+rounds. The warm and batch processes retain memory between papers. The 5 ms
+sampler can miss short peaks or count shared pages twice.
 
 ## Offline archive comparison
 

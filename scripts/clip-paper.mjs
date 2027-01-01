@@ -189,7 +189,7 @@ async function publishRun(report, overwrite, runReport) {
 	}
 }
 
-export async function clipPaper(options) {
+export async function clipPaper(options, session) {
 	const converter = converterMode(options.template === defaultTemplate || options.template === browserTemplate);
 	await access(cliPath).catch(() => { throw new Error('Build the Clipper CLI first: npm run build:cli'); });
 	const templateInfo = await stat(options.template);
@@ -230,7 +230,7 @@ export async function clipPaper(options) {
 			attempt.html = path.join(directory, `${mode}.html`);
 			await writeFile(attempt.html, captured.html, 'utf8');
 			const { document } = parseHTML(captured.html);
-			const page = inspectHtml(converter === 'typescript' ? captured.html : document, attempt.url);
+			const page = inspectHtml(document, attempt.url);
 			attempt.contentUrl = page.contentUrl;
 			const prepared = normalizePublisherMarkup(document, attempt.contentUrl);
 			let conversionHtml = attempt.html;
@@ -244,9 +244,10 @@ export async function clipPaper(options) {
 			attempt.title = page.title;
 			const templates = options.template === defaultTemplate ? [defaultTemplate] : [defaultTemplate, options.template];
 			const batch = await convertBuiltins({ htmlPath: conversionHtml, url: attempt.contentUrl, templates,
-				maxBytes: maxHtmlBytes }, options.timeout, converter, attempt);
+				maxBytes: maxHtmlBytes }, options.timeout, converter, attempt, session);
 			const evaluate = async results => {
-				const snapshot = results ? document : captured.html;
+				// A recovery pass gets fresh input even if a failed check mutated the DOM.
+				const snapshot = batch && !results ? captured.html : document;
 				const render = template => convert(conversionHtml, attempt.contentUrl, template, options.timeout);
 				const extracted = results ? results[0] : await render(defaultTemplate);
 				const quality = assessPaper(snapshot, extracted, attempt.contentUrl, options, page);
@@ -266,6 +267,7 @@ export async function clipPaper(options) {
 			if (batch && converter === 'auto' && !evaluation.quality.passed &&
 				!evaluation.quality.reasons.some(reason => /(?:subscription-preview|access-challenge|paper-identity|unrendered-equations)$/.test(reason))) {
 				attempt.converter = { engine: 'typescript', fallback: 'quality-mismatch' };
+				await session?.close();
 				evaluation = await evaluate(null);
 			}
 			attempt.markdown = path.join(directory, `${mode}.md`);

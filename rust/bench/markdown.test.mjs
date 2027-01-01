@@ -15,6 +15,30 @@ const wasm = readFileSync(new URL('../target/wasm32-unknown-unknown/release/pape
 const render = proseRenderer(wasm, createMarkdownContent);
 const url = 'https://example.org/article';
 
+test('compiled selectors track changed ancestors without caching elements or scopes', () => {
+	const selectors = require('../selector-cache.cjs');
+	const { document } = parseHTML('<html><body><article><div><p>Content</p></div></article></body></html>');
+	const article = document.querySelector('article');
+	const p = document.querySelector('p');
+	const adapter = {
+		isTag: node => node.nodeType === 1,
+		getName: node => node.localName,
+		getParent: node => node.parentNode,
+		getAttributeValue: (node, name) => node.getAttribute(name) ?? undefined,
+	};
+	const options = { adapter, xmlMode: false };
+	const test = selectors.compile('.story p', options);
+	assert.equal(test, selectors.compile('.story p', options));
+	assert.equal(test(p), false);
+	article.setAttribute('class', 'story');
+	assert.equal(test(p), true);
+	article.removeAttribute('class');
+	assert.equal(test(p), false);
+	assert.notEqual(test, selectors.compile('.story p', { adapter, xmlMode: true }));
+	assert.equal(selectors.is(p, ':scope', { adapter, context: p }), true);
+	assert.equal(selectors.is(p, ':scope', { adapter, context: article }), false);
+});
+
 test('read-only page inspection agrees with a fresh parse and preserves the shared DOM', () => {
 	const source = 'https://www.frontiersin.org/article';
 	const head = '<html><head><title hidden>Access denied</title><title>Title</title>' +
